@@ -365,10 +365,16 @@ describe('exportColpkg round-trip', () => {
     const second = await importApkg(target, res.bytes);
     // The 4 revlog rows are already in the collection, so they are
     // reported as skipped (not silently dropped, not duplicated) — that
-    // is what makes the re-import partial.
+    // is what makes the re-import partial. Their reason names the card,
+    // not the revlog row: re-imported cards are skipped before the
+    // card map is built, so the revlog loop sees no card for them.
     expect(second.partial).toBe(true);
     expect(second.skippedTotal).toBe(4);
-    expect(second.skipped.every((s) => s.kind === 'revlog' && s.reason === 'it was already imported')).toBe(true);
+    expect(
+      second.skipped.every(
+        (s) => s.kind === 'revlog' && s.reason === 'its card was skipped or is missing from this package',
+      ),
+    ).toBe(true);
     expect(second.notesAdded).toBe(0);
     expect(second.notesUpdated).toBe(9);
     expect(second.cards).toBe(0);
