@@ -393,8 +393,10 @@ async function assertAnkiPackage(bytes: Uint8Array, label: string): Promise<void
     expect(new Set(guids).size, `${label}: duplicate note guids`).toBe(guids.length);
     for (const n of noteRows) {
       expect(n.guid.length, `${label}: note ${n.id} has an empty guid`).toBeGreaterThan(0);
+      // Millisecond scale, not seconds (a second-scale id would be
+      // ~1.7e9). No upper bound: seeded ids are synthetic and may be
+      // future-dated, and Anki places no upper bound on ids.
       expect(n.id, `${label}: note id ${n.id} is not a millisecond timestamp`).toBeGreaterThan(1e12);
-      expect(n.id).toBeLessThanOrEqual(Date.now() + 86400000);
       expect(models[String(n.mid)], `${label}: note ${n.id} references missing model ${n.mid}`).toBeDefined();
       // Anki stores mod in seconds; a millisecond value here would mean
       // the writer confused the units (the importer multiplies by 1000,
@@ -433,7 +435,6 @@ async function assertAnkiPackage(bytes: Uint8Array, label: string): Promise<void
         `${label}: card ${c.id} references missing origin deck ${c.odid}`,
       ).toBeTruthy();
       expect(c.id, `${label}: card id ${c.id} is not a millisecond timestamp`).toBeGreaterThan(1e12);
-      expect(c.id).toBeLessThanOrEqual(Date.now() + 86400000);
       expect(c.mod, `${label}: card ${c.id} mod is not in seconds`).toBeGreaterThan(1e9);
       expect(c.mod).toBeLessThanOrEqual(nowSec + 86400);
       expect(c.type, `${label}: card ${c.id} type ${c.type} is not a CardType`).toBeGreaterThanOrEqual(0);
@@ -500,7 +501,6 @@ async function assertAnkiPackage(bytes: Uint8Array, label: string): Promise<void
       const card = cardById.get(r.cid);
       expect(card, `${label}: revlog ${r.id} references missing card ${r.cid}`).toBeDefined();
       expect(r.id, `${label}: revlog id ${r.id} is not a millisecond timestamp`).toBeGreaterThan(1e12);
-      expect(r.id).toBeLessThanOrEqual(Date.now() + 86400000);
       expect(r.ease, `${label}: revlog ${r.id} button ${r.ease} out of range`).toBeGreaterThanOrEqual(0);
       expect(r.ease).toBeLessThanOrEqual(4);
       expect(r.type, `${label}: revlog ${r.id} type ${r.type} is not a RevlogReviewKind`).toBeGreaterThanOrEqual(0);
