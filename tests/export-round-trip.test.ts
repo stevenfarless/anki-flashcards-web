@@ -356,8 +356,16 @@ async function assertAnkiPackage(bytes: Uint8Array, label: string): Promise<void
     )[0];
     expect(colRow, `${label}: col table is empty`).toBeDefined();
     expect(colRow.ver, `${label}: col.ver is not 11`).toBe(11);
+    // crt is in seconds, not milliseconds — but it may lie in the
+    // future: the writer derives it from the earliest due day in the
+    // export (see chooseCrtDay in src/exporters/apkg.ts), and that
+    // card can be future-due, as the day-learning card in this seed
+    // is. So no upper bound against now is asserted here; the
+    // consistency of crt with the dues is checked below, where the
+    // minimum raw due over review and day-learning cards must be
+    // exactly 0 (the card that defines crtDay gets raw due 0).
     expect(colRow.crt, `${label}: col.crt is not a plausible creation timestamp`).toBeGreaterThan(1e9);
-    expect(colRow.crt).toBeLessThanOrEqual(nowSec);
+    expect(colRow.crt, `${label}: col.crt looks like milliseconds, not seconds`).toBeLessThan(1e11);
     const models = JSON.parse(colRow.models) as Record<string, JsonObj>;
     const decks = JSON.parse(colRow.decks) as Record<string, JsonObj>;
     const dconf = JSON.parse(colRow.dconf) as Record<string, JsonObj>;
@@ -471,6 +479,18 @@ async function assertAnkiPackage(bytes: Uint8Array, label: string): Promise<void
         expect(c.factor, `${label}: card ${c.id} ease below Anki's 130% floor`).toBeGreaterThanOrEqual(1300);
         expect(c.factor, `${label}: card ${c.id} ease overflows the u16 column`).toBeLessThanOrEqual(65535);
       }
+    }
+
+    // The crt rule, checked from the raw rows: crtDay is the earliest
+    // due day among review cards and day-based (re)learning cards, so
+    // the smallest raw due over those cards is exactly 0. (When an
+    // export holds no such card, crtDay falls back to the export day
+    // and there is nothing to check.)
+    const schedDues = cardRows
+      .filter((c) => c.type === 2 || c.queue === 3)
+      .map((c) => c.due);
+    if (schedDues.length) {
+      expect(Math.min(...schedDues), `${label}: no review/day-learning card has raw due 0, so crt is inconsistent with the dues`).toBe(0);
     }
 
     // --- revlog: referential integrity and Anki factor rules ---
