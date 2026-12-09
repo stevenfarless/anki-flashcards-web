@@ -50,18 +50,20 @@ and the 1,000-card scale export.
 
 | Check | Automated (CI) | Anki Desktop |
 | --- | --- | --- |
-| `integrity_check` ok, both formats | Covered — `tests/export-round-trip.test.ts` | PENDING |
-| Referential integrity, both formats | Covered — `tests/export-round-trip.test.ts` | PENDING |
-| Media manifest ↔ zip bijective, both formats | Covered — `tests/export-round-trip.test.ts` | PENDING |
-| Value ranges (queue, due, ivl, factor), both formats | Covered — `tests/export-round-trip.test.ts` | PENDING |
-| `.apkg` vs `.colpkg` agreement on the shared deck | Covered — `tests/export-round-trip.test.ts` | PENDING |
+| `integrity_check` ok, both formats | Pass ([CI run 48427157154](https://github.com/stevenfarless/anki-flashcards-web/actions/runs/48427157154)) | PENDING |
+| Referential integrity, both formats | Pass ([CI run 48427157154](https://github.com/stevenfarless/anki-flashcards-web/actions/runs/48427157154)) | PENDING |
+| Media manifest ↔ zip bijective, both formats | Pass ([CI run 48427157154](https://github.com/stevenfarless/anki-flashcards-web/actions/runs/48427157154)) | PENDING |
+| Value ranges (queue, due, ivl, factor), both formats | Pass ([CI run 48427157154](https://github.com/stevenfarless/anki-flashcards-web/actions/runs/48427157154)) | PENDING |
+| `.apkg` vs `.colpkg` agreement on the shared deck | Pass ([CI run 48427157154](https://github.com/stevenfarless/anki-flashcards-web/actions/runs/48427157154)) | PENDING |
 | `.apkg` imports into a fresh profile | — | PENDING |
 | `.colpkg` imports into a fresh profile | — | PENDING |
 | Counts, intervals, ease, and review history match in Anki Desktop | — | PENDING |
 | `Tools > Check Database` reports no problems, both profiles | — | PENDING |
 
-Automated status is updated to Pass with the CI run link once the
-PR's CI is green. Desktop columns stay PENDING until a real Anki
+Automated checks pass on PR #67 ([CI run 48427157154](https://github.com/stevenfarless/anki-flashcards-web/actions/runs/48427157154):
+15 test files, 215 tests, including the 3 new tests in
+`tests/export-round-trip.test.ts`, plus `tsc --noEmit` and the
+production build). Desktop columns stay PENDING until a real Anki
 Desktop pass fills them in — nothing in this document claims that
 pass has happened.
 
