@@ -8,11 +8,13 @@ describe('atomic JSON backup replacement', () => {
   it('keeps the existing collection when backup media is corrupt', async () => {
     const persistence = new MemoryPersistence();
     const live = new Collection(persistence);
+    live.clock = () => 1_700_000_000_000;
     await live.load();
     const existing = live.addNote(NT_BASIC, ['existing', 'keep'], [], DEFAULT_DECK_ID);
     await live.flush();
 
     const source = new Collection(new MemoryPersistence());
+    source.clock = () => 1_700_000_100_000;
     await source.load();
     source.addNote(NT_BASIC, ['replacement', 'data'], [], DEFAULT_DECK_ID);
     await source.flush();
