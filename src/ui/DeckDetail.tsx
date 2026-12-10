@@ -23,6 +23,11 @@ import { deckColor, dueOfCounts, findDeckNode, retentionForDeck } from './deckUt
 //    confirm names the card count and the Default-deck consequence.
 //  - The detail back button reads "‹ Decks" via the NavBar's left slot;
 //    the navbar title is the deck name.
+//  - Filtered decks get Edit and Empty controls on the detail view itself
+//    (not in the menu, which stays at exactly five actions). Those two
+//    actions only apply to filtered decks, and the old 14-entry menu was
+//    their only entry point; without the row here they would be
+//    unreachable. Hidden in Simple mode, as the old menu hid them.
 
 const QUEUE_LABEL = { new: 'New', learn: 'Learning', review: 'Review' } as const;
 
@@ -239,6 +244,22 @@ export function DeckDetail({ deckId }: { deckId: number }) {
                 </button>
               )}
             </div>
+            {deck.dyn && !col.settings.simpleMode && (
+              <div class="detail-row-actions filtered-actions">
+                <button class="secondary-btn" onClick={() => navigate(`filtered/${deck.id}`)}>
+                  Edit filtered deck
+                </button>
+                <button
+                  class="secondary-btn"
+                  onClick={() => {
+                    col.emptyFiltered(deck.id);
+                    toast('Filtered deck emptied');
+                  }}
+                >
+                  Empty
+                </button>
+              </div>
+            )}
           </div>
           <div class="section-head">
             <h3>Up next</h3>

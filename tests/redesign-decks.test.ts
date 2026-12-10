@@ -121,6 +121,7 @@ describe('Decks screen CSS', () => {
     expect(css).toContain('.primary-btn {');
     expect(css).toContain('min-height: 54px; border-radius: 17px; background: var(--accent-bright);');
     expect(css).toContain('.deck-row {');
+    expect(css).toContain('.deck-row:focus-visible');
     expect(css).toContain('.deck-tile {');
     expect(css).toContain('width: 44px; height: 44px; border-radius: 14px;');
     expect(css).toContain('.due-pill {');
@@ -146,6 +147,19 @@ describe('Decks screen CSS', () => {
     expect(css).toContain('.screen.push-in { animation: push-in .42s');
     expect(css).toContain('@keyframes push-in');
     expect(css).toContain('translateX(56px)');
+  });
+
+  it('push-in carries no fill mode, so the sheet is not trapped under the tab bar', () => {
+    // The fill-both animation left a computed transform on .screen,
+    // making it a stacking context: the fixed backdrop was trapped
+    // inside it and the phone tab bar painted over the sheet's Cancel
+    // button at 390px. With no fill mode the animation ends at the
+    // natural state and the sheet paints above the tab bar.
+    const rule = css.match(/\.screen\.push-in \{[^}]*\}/)?.[0] ?? '';
+    expect(rule).toContain('animation: push-in');
+    expect(rule).not.toContain('both');
+    expect(rule).not.toContain('forwards');
+    expect(rule).not.toContain('backwards');
   });
 });
 
@@ -481,6 +495,62 @@ describe('deck menu sheet', () => {
   it('exports as [deck]-deck.json in the backup format', () => {
     expect(detail).toContain('makeBackup(col, { deckIds: ids })');
     expect(detail).toContain('`${safeName}-deck.json`');
+  });
+});
+
+describe('filtered deck detail (rendered)', () => {
+  function seedFiltered() {
+    col.saveSettings({ simpleMode: false });
+    const deck = seedDeck('Spanish', 3);
+    const f = col.createFiltered('Cram', { search: '', limit: 10, order: 'added', reschedule: true });
+    return { deck, f };
+  }
+
+  function filteredButtons() {
+    return [...root.querySelectorAll('.filtered-actions .secondary-btn')].map((b) => b.textContent?.trim());
+  }
+
+  it('shows Edit and Empty on a filtered deck, hidden in Simple mode', async () => {
+    const { f } = seedFiltered();
+    render(h(DeckDetail, { deckId: f.id }), root);
+    await tick();
+    expect(filteredButtons()).toEqual(['Edit filtered deck', 'Empty']);
+    // The old menu hid both actions in Simple mode; the detail row does too.
+    col.saveSettings({ simpleMode: true });
+    await tick();
+    expect(root.querySelector('.filtered-actions')).toBeNull();
+  });
+
+  it('shows no Edit or Empty controls on a regular deck', async () => {
+    const deck = seedDeck('Spanish', 2);
+    render(h(DeckDetail, { deckId: deck.id }), root);
+    await tick();
+    expect(root.querySelector('.filtered-actions')).toBeNull();
+  });
+
+  it('Empty returns the cards to their home deck', async () => {
+    const { deck, f } = seedFiltered();
+    expect([...col.cards.values()].filter((c) => c.deckId === f.id)).toHaveLength(3);
+    render(h(DeckDetail, { deckId: f.id }), root);
+    await tick();
+    const empty = [...root.querySelectorAll('.filtered-actions .secondary-btn')].find(
+      (b) => b.textContent?.trim() === 'Empty',
+    ) as HTMLButtonElement;
+    empty.click();
+    await tick();
+    expect([...col.cards.values()].filter((c) => c.deckId === f.id)).toHaveLength(0);
+    expect([...col.cards.values()].filter((c) => c.deckId === deck.id)).toHaveLength(3);
+  });
+
+  it('Edit opens the filtered-deck editor', async () => {
+    const { f } = seedFiltered();
+    render(h(DeckDetail, { deckId: f.id }), root);
+    await tick();
+    const edit = [...root.querySelectorAll('.filtered-actions .secondary-btn')].find(
+      (b) => b.textContent?.trim() === 'Edit filtered deck',
+    ) as HTMLButtonElement;
+    edit.click();
+    expect(location.hash).toBe(`#/filtered/${f.id}`);
   });
 });
 

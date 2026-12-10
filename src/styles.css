@@ -171,7 +171,7 @@ a { color: var(--accent); }
 }
 .btn:disabled { opacity: .45; cursor: default; }
 .btn:active, .icon-btn:active, .text-btn:active, .rate-btn:active, .chip:active, .nav-add:active, .side-item:active, .side-deck:active, .primary-btn:active, .secondary-btn:active, .menu-btn:active, .deck-study:active { transform: scale(.97); }
-button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, .deck-row:focus-visible {
   outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent);
   outline-offset: 2px;
 }
@@ -299,7 +299,7 @@ label.field > span { display: block; font-size: 13px; color: var(--fg-muted); ma
 .no-cards { margin: 4px 0 18px; }
 
 /* deck detail */
-.screen.push-in { animation: push-in .42s cubic-bezier(.32,.72,0,1) both; }
+.screen.push-in { animation: push-in .42s cubic-bezier(.32,.72,0,1); }
 @keyframes push-in { from { opacity: .4; transform: translateX(56px); } to { opacity: 1; transform: none; } }
 .detail-hero { text-align: center; padding: 14px 0 4px; }
 .detail-hero .deck-tile { width: 72px; height: 72px; border-radius: 22px; font-size: 30px; margin: 0 auto 14px; }
