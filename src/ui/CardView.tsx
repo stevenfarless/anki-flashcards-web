@@ -5,7 +5,11 @@ import { col, isDark } from './state';
 
 const BASE_CSS = `
 :host { display: block; }
-.card { min-height: 100%; padding: 22px 18px 40px; zoom: var(--card-scale, 1); overflow-wrap: anywhere; }
+/* border-box: min-height:100% fills the host exactly. With content-box
+   the 62px of vertical padding sat on top of the 100%, so the host
+   always reported 62px of phantom scroll and a short card could be
+   dragged 62px instead of grading. */
+.card { min-height: 100%; padding: 22px 18px 40px; box-sizing: border-box; zoom: var(--card-scale, 1); overflow-wrap: anywhere; }
 .card img { max-width: 100%; height: auto; }
 .card hr#answer { border: 0; border-top: 1px solid #8884; margin: 18px 0; }
 .card pre, .card code { white-space: pre-wrap; }

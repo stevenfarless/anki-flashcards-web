@@ -17,6 +17,7 @@ import { NT_BASIC } from '../src/core/notetypes';
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
 const css = read('src/styles.css');
 const study = read('src/ui/Study.tsx');
+const cardView = read('src/ui/CardView.tsx');
 
 // Preact schedules effects on requestAnimationFrame; a plain microtask tick
 // is not enough for them to flush in jsdom.
@@ -57,6 +58,7 @@ afterEach(() => {
   document.querySelector('#toast-spy')?.remove();
   document.body.querySelectorAll('.backdrop').forEach((el) => el.remove());
   document.body.querySelectorAll('.tour-bubble, .tour-spotlight, .tour-blocker').forEach((el) => el.remove());
+  stubCardHeight = null;
   vi.unstubAllGlobals();
 });
 
@@ -77,6 +79,22 @@ function pressKey(key: string) {
 function pointer(el: Element, type: string, x: number, y: number) {
   el.dispatchEvent(new window.MouseEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true }));
 }
+
+// jsdom has no layout, so getBoundingClientRect() reports 0 for every
+// element, and CardView rebuilds its shadow .card whenever its props
+// change (the reveal flips the back face's autoplay), so an own-property
+// stub on one .card element is discarded on the next render. Stub the
+// prototype instead: while set, every shadow .card reports the stubbed
+// height; otherwise the original runs untouched. Reset in afterEach.
+let stubCardHeight: number | null = null;
+const origGetRect = Element.prototype.getBoundingClientRect;
+Element.prototype.getBoundingClientRect = function (this: Element) {
+  if (stubCardHeight !== null && this instanceof HTMLElement && this.classList.contains('card')) {
+    const h = stubCardHeight;
+    return { height: h, width: 0, x: 0, y: 0, top: 0, left: 0, bottom: h, right: 0, toJSON: () => ({}) } as DOMRect;
+  }
+  return origGetRect.call(this);
+};
 
 function gradeButtons() {
   return [...root.querySelectorAll('.grade-btn')] as HTMLButtonElement[];
@@ -154,13 +172,37 @@ describe('Study screen structure', () => {
     expect(tabIndexes).toBe(1);
   });
 
-  it('the vertical-swipe guard measures the .card-host scroller, not the face', () => {
+  it('the vertical-swipe guard measures the shadow .card content, not the host scrollHeight', () => {
     // The face is overflow:hidden with a flex-constrained child, so its
     // scrollHeight always equals its clientHeight and a guard measured on
     // it would be dead; the real scroller is the .card-host inside it.
+    // The host's own scrollHeight is not trusted either: the shadow .card
+    // carries min-height:100% plus 62px of vertical padding, so with
+    // content-box sizing the host always reported 62px of phantom scroll
+    // and a guard on the host alone was true for every card. The guard
+    // measures the shadow .card's height minus its own vertical padding
+    // against the host's height, and falls back to the host metrics only
+    // when there is no shadow card to measure.
     expect(study).toContain("face?.querySelector('.card-host')");
+    expect(study).toContain("host.shadowRoot?.querySelector('.card')");
+    expect(study).toContain('getBoundingClientRect().height');
     expect(study).toContain('host.scrollHeight > host.clientHeight');
+    expect(study).toContain('function hostIsScrollable');
+    expect(study).toContain('hostIsScrollable(host)');
     expect(study).not.toContain('face.scrollHeight');
+    // The phantom scroll is also removed at the source: the shadow .card
+    // is border-box, so min-height:100% fills the host exactly instead of
+    // overflowing by its padding. Without this a touch drag on a short
+    // card is captured as a scroll and the grade never fires, whatever
+    // the guard measures.
+    expect(cardView).toContain('box-sizing: border-box');
+    // The host is the touch target, so its touch-action decides whether
+    // a touch drag reaches pointerup or is claimed as a scroll: a
+    // scrollable host gets pan-y, a short one gets none, kept right by
+    // a ResizeObserver when the content grows after render.
+    expect(study).toContain('host.style.touchAction');
+    expect(study).toContain("hostIsScrollable(host) ? 'pan-y' : 'none'");
+    expect(study).toContain('ResizeObserver');
   });
 
   it('swipe tags reflect the configured swipe actions, only after the reveal', () => {
@@ -320,14 +362,22 @@ describe('Study screen behaviour', () => {
     mount(deck.id);
     await tick();
     await tick();
-    await reveal();
-    // jsdom has no layout, so the real scroller's metrics are stubbed to
-    // the values measured on a 40-line card: the face reports 480/480
-    // (not scrollable) while the .card-host inside it is 1206/412.
+    // jsdom has no layout, so the metrics are stubbed to the values
+    // measured in a real browser at 390px on a 40-line card: the host is
+    // 1206/392 and the shadow .card is 1206 high, i.e. 1144 of content
+    // once its 62px of vertical padding is removed. Stub before the
+    // reveal: the touch-action effect runs when the face flips.
     const host = root.querySelector('.back-face .card-host') as HTMLElement;
     expect(host).not.toBeNull();
     Object.defineProperty(host, 'scrollHeight', { value: 1206, configurable: true });
-    Object.defineProperty(host, 'clientHeight', { value: 412, configurable: true });
+    Object.defineProperty(host, 'clientHeight', { value: 392, configurable: true });
+    const shadowCard = host.shadowRoot?.querySelector('.card') as HTMLElement;
+    expect(shadowCard).not.toBeNull();
+    stubCardHeight = 1206;
+    await reveal();
+    // A scrollable host keeps pan-y, so a touch drag scrolls it instead
+    // of reaching the gesture handlers.
+    expect(host.style.touchAction).toBe('pan-y');
     const cardEl = root.querySelector('.study-card') as HTMLElement;
     // Vertical drag up: the default up swipe is Easy, which would grade
     // if the guard measured the face instead of the host.
@@ -349,7 +399,27 @@ describe('Study screen behaviour', () => {
     mount(deck.id);
     await tick();
     await tick();
+    // jsdom has no layout, so the metrics are stubbed to the pre-fix
+    // values measured in a real browser at 390px on a 1-line card: the
+    // host reported 454/392 and the shadow .card is 454 high — but 62px
+    // of that is the card's own padding, so the real content is 392,
+    // exactly the host height, and the card does not scroll. A guard on
+    // the host's scrollHeight alone would read 454 > 392 and refuse to
+    // grade. (With the border-box fix the live host now reports 392/392;
+    // the stubbed 454 keeps the test proving the guard measures content,
+    // not the host.) Stub before the reveal: the touch-action effect runs
+    // when the face flips.
+    const host = root.querySelector('.back-face .card-host') as HTMLElement;
+    expect(host).not.toBeNull();
+    Object.defineProperty(host, 'scrollHeight', { value: 454, configurable: true });
+    Object.defineProperty(host, 'clientHeight', { value: 392, configurable: true });
+    const shadowCard = host.shadowRoot?.querySelector('.card') as HTMLElement;
+    expect(shadowCard).not.toBeNull();
+    stubCardHeight = 454;
     await reveal();
+    // A short host gets touch-action none, so a touch drag reaches the
+    // gesture handlers instead of being claimed as a scroll.
+    expect(host.style.touchAction).toBe('none');
     const cardEl = root.querySelector('.study-card') as HTMLElement;
     pointer(cardEl, 'pointerdown', 200, 300);
     pointer(cardEl, 'pointermove', 200, 180);

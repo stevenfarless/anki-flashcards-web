@@ -34,6 +34,26 @@ function buzz(pattern: number | number[]) {
   }
 }
 
+/**
+ * True when the card content in a .card-host overflows the host's height.
+ * The host's own scrollHeight cannot be trusted: the shadow .card inside
+ * it carries min-height:100% plus 62px of vertical padding, so with
+ * content-box sizing the host always reported 62px of phantom scroll.
+ * Measure the real content instead: the shadow .card's height minus its
+ * own vertical padding, against the host's height. Falls back to the
+ * host metrics when there is no shadow card to measure.
+ */
+function hostIsScrollable(host: HTMLElement | null): boolean {
+  if (!host) return false;
+  const shadowCard = host.shadowRoot?.querySelector('.card') as HTMLElement | null;
+  if (shadowCard) {
+    const cs = getComputedStyle(shadowCard);
+    const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    return shadowCard.getBoundingClientRect().height - pad > host.clientHeight + 4;
+  }
+  return host.scrollHeight > host.clientHeight + 4;
+}
+
 export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChange }: { deckId: number; tourNonce?: number; onTourConsumed?: () => void; onTourActiveChange?: (active: boolean) => void }) {
   useCol();
   const session = useMemo<StudySession>(() => col.startSession(deckId), [deckId]);
@@ -94,6 +114,32 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     const t = setTimeout(advance, Math.min(ms, 30_000));
     return () => clearTimeout(t);
   }, [next, advance]);
+
+  // The .card-host is the touch target, so its touch-action decides
+  // whether a touch drag reaches pointerup or is claimed by the browser
+  // as a scroll: with pan-y (or auto) Chrome claims a vertical pan even
+  // when the host has nothing to scroll, so a vertical swipe on a short
+  // card would never grade by touch. A scrollable host gets pan-y, so a
+  // long card still scrolls under the finger; a short one gets none, so
+  // the drag reaches the gesture handlers. A ResizeObserver keeps it
+  // right if the content grows after the card renders (an image loading
+  // in). The guard in onPointerUp measures the same overflow live, so a
+  // stale value here can only cost a scroll, never a wrong grade.
+  useEffect(() => {
+    const face = cardRef.current?.querySelector(showAnswer ? '.back-face' : '.card-front');
+    const host = face?.querySelector('.card-host') as HTMLElement | null;
+    if (!host) return;
+    const apply = () => {
+      host.style.touchAction = hostIsScrollable(host) ? 'pan-y' : 'none';
+    };
+    apply();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(apply);
+    ro.observe(host);
+    const shadowCard = host.shadowRoot?.querySelector('.card');
+    if (shadowCard) ro.observe(shadowCard);
+    return () => ro.disconnect();
+  }, [card?.id, showAnswer]);
 
   const note = card ? col.notes.get(card.noteId) : undefined;
   const nt = note ? col.notetypes.get(note.notetypeId) : undefined;
@@ -526,11 +572,11 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
       // The scroller is the .card-host inside the face, not the face
       // itself: the face is overflow:hidden with a flex-constrained child,
       // so its scrollHeight always equals its clientHeight and a guard
-      // measured on the face would be dead.
+      // measured on the face would be dead. See hostIsScrollable for why
+      // the host's own scrollHeight is not trusted either.
       const face = (e.currentTarget as HTMLElement).querySelector(showRef.current ? '.back-face' : '.card-front');
-      const host = face?.querySelector('.card-host');
-      const scrollable = host ? host.scrollHeight > host.clientHeight + 4 : false;
-      if (!scrollable) runGesture(col.settings.swipe[dy > 0 ? 'down' : 'up']);
+      const host = face?.querySelector('.card-host') as HTMLElement | null;
+      if (!hostIsScrollable(host)) runGesture(col.settings.swipe[dy > 0 ? 'down' : 'up']);
       (e.currentTarget as HTMLElement).blur?.();
       return;
     }
