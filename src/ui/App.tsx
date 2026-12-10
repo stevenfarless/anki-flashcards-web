@@ -113,7 +113,7 @@ export function App() {
   const hideTabs = head === 'study' || head === 'add' || head === 'edit';
   return (
     <>
-      {showStorageWarning && !storageDismissed && (
+      {storageStatus && showStorageWarning && !storageDismissed && (
         <div class="storage-banner" role="alert">
           <span>
             {!storageStatus.persisted && <>This browser has not granted persistent storage, so it may evict local data under storage pressure. </>}
