@@ -75,7 +75,7 @@ export class IdbPersistence implements Persistence {
   }
 }
 
-/** In-memory persistence for tests. */
+/** In-memory persistence for tests and staged collection replacement. */
 export class MemoryPersistence implements Persistence {
   data = new Map<StoreName, Map<IDBValidKey, unknown>>();
   constructor(private cloneOnWrite = true) {}
