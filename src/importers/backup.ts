@@ -17,6 +17,8 @@ export interface Backup {
   notes: Note[];
   cards: Card[];
   revlog: Revlog[];
+  /** Optional for backwards compatibility with version-1 backups created before event logging. */
+  events?: ReviewEvent[];
   media?: { name: string; type: string; base64: string }[];
 }
 
@@ -40,6 +42,7 @@ export async function makeBackup(col: Collection, opts: { deckIds?: Set<number>;
     notes,
     cards,
     revlog: [...col.revlog.values()].filter((r) => cardIds.has(r.cardId)),
+    events: [...col.events.values()].filter((e) => cards.some((c) => c.uid === e.cardUid)),
   };
   if (opts.media !== false && col.mediaNames.size) {
     backup.media = [];
@@ -93,6 +96,14 @@ export async function restoreBackup(
   }
   if (b.media !== undefined && !Array.isArray(b.media)) {
     throw new Error('This backup has an invalid media list; restore was stopped.');
+  }
+  if (b.events !== undefined && !Array.isArray(b.events)) {
+    throw new Error('This backup has an invalid review event list; restore was stopped.');
+  }
+  if ((b.events?.length ?? 0) > lim.maxRevlog) {
+    throw new ImportLimitError(
+      `This backup has ${b.events!.length.toLocaleString()} review events, over the ${lim.maxRevlog.toLocaleString()}-event limit.`,
+    );
   }
   if (b.notes.length > lim.maxNotes) {
     throw new ImportLimitError(`This backup has ${b.notes.length.toLocaleString()} notes, over the ${lim.maxNotes.toLocaleString()}-note limit.`);
@@ -170,6 +181,7 @@ export async function restoreBackup(
     for (const n of b.notes) api.putNote(n);
     for (const c of b.cards) api.putCard(c);
     for (const r of b.revlog) api.putRevlog(r);
+    for (const e of b.events ?? []) api.putEvent(e);
   });
   if (replace) target.saveSettings(b.settings);
 
