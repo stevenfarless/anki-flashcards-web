@@ -168,10 +168,23 @@ export class Collection {
     this.syncState = st?.clientId ? st : { clientId: randomGuid().replace(/[^a-zA-Z0-9]/g, 'x'), cursor: 0 };
     const dev = meta.find((m) => m.key === 'device')?.value as { deviceId?: string } | undefined;
     this.deviceId = dev?.deviceId ?? newUuid();
-    if (!dev?.deviceId) this.queuePut('meta', 'device', { key: 'device', value: { deviceId: this.deviceId } });
-    // The deviceSequence row stores the counter itself as the meta value.
-    const seq = meta.find((m) => m.key === 'deviceSequence')?.value;
-    this.deviceSequence = typeof seq === 'number' ? seq : 0;
+    // Existing deviceSequence values were also consumed by preview-only reviews,
+    // which are deliberately excluded from the new event log. Rotate the event
+    // identity once so new event sequences begin at 1 with no false gaps.
+    const eventLogVersion = meta.find((m) => m.key === 'reviewEventLogVersion')?.value;
+    if (eventLogVersion !== 1) {
+      this.deviceId = newUuid();
+      this.deviceSequence = 0;
+      this.queuePut('meta', 'device', { key: 'device', value: { deviceId: this.deviceId } });
+      this.queuePut('meta', 'deviceSequence', { key: 'deviceSequence', value: 0 });
+      this.queuePut('meta', 'reviewEventLogVersion', { key: 'reviewEventLogVersion', value: 1 });
+    } else {
+      const seq = meta.find((m) => m.key === 'deviceSequence')?.value;
+      this.deviceSequence = typeof seq === 'number' ? seq : 0;
+      for (const event of this.events.values()) {
+        if (event.deviceId === this.deviceId) this.deviceSequence = Math.max(this.deviceSequence, event.deviceSequence);
+      }
+    }
     this.localMeta = (meta.find((m) => m.key === 'local')?.value as Record<string, unknown>) ?? {};
     const mediaNames = (this.persistence as { mediaNames?: () => Promise<string[]> }).mediaNames;
     if (mediaNames) this.mediaNames = new Set(await mediaNames.call(this.persistence));
@@ -350,6 +363,10 @@ export class Collection {
     this.record('events', event.eventId);
     this.events.set(event.eventId, event);
     this.queuePut('events', event.eventId, event);
+    if (event.deviceId === this.deviceId && event.deviceSequence > this.deviceSequence) {
+      this.deviceSequence = event.deviceSequence;
+      this.queuePut('meta', 'deviceSequence', { key: 'deviceSequence', value: this.deviceSequence });
+    }
   }
 
   private stampIdentity(store: StoreName, value: { id: number }) {
