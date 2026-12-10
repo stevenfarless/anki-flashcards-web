@@ -1698,7 +1698,8 @@ export class Collection {
     for (const name of source.mediaNames) {
       if (mediaRows.has(name)) continue;
       const blob = await source.getMedia(name);
-      if (blob) mediaRows.set(name, { name, data: blob });
+      if (!blob) throw new Error(`Staged media "${name}" could not be read`);
+      mediaRows.set(name, { name, data: blob });
     }
 
     await this.persistence.replaceAll(puts);
