@@ -449,10 +449,10 @@ describe('durable review event log', () => {
     expect(event.baseState).toEqual(card);
     expect(event.rating).toBe(3);
     expect(event.timeMs).toBe(1250);
-    expect(event.sched.now).toBe(T0);
-    expect(event.sched.conf).toEqual(col.configForCard(card));
-    expect(event.sched.fuzzSeed).toBe(card.uid);
-    expect(event.sched.revlogs).toEqual([]);
+    expect(event.sched!.now).toBe(T0);
+    expect(event.sched!.conf).toEqual(col.configForCard(card));
+    expect(event.sched!.fuzzSeed).toBe(card.uid);
+    expect(event.sched!.revlogs).toEqual([]);
     expect(event.result.card).toEqual(col.cards.get(card.id));
     expect(event.result.revlog.eventId).toBe(event.eventId);
     expect(event.deviceSequence).toBe(1);
