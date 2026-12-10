@@ -226,6 +226,7 @@ export function Browse() {
         }}
       >
         <input
+          id="browse-search"
           type="search"
           value={query}
           placeholder="Search (Anki syntax: deck:, tag:, is:due, prop:ivl>10…)"
