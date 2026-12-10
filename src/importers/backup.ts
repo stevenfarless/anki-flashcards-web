@@ -133,7 +133,7 @@ export async function restoreBackup(
       log.add('media', item.name, 'skipped: this file type is not supported (images and audio only)');
       continue;
     }
-    const encoded = item.base64.replace(/\\s/g, '');
+    const encoded = item.base64.replace(/\s/g, '');
     const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0;
     const estimatedSize = Math.floor((encoded.length * 3) / 4) - padding;
     if (estimatedSize > lim.maxMediaFileBytes) {
