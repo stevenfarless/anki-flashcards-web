@@ -297,17 +297,17 @@ export class Collection {
   private mapFor(store: StoreName): Map<IDBValidKey, unknown> {
     switch (store) {
       case 'cards':
-        return this.cards;
+        return this.cards as unknown as Map<IDBValidKey, unknown>;
       case 'notes':
-        return this.notes;
+        return this.notes as unknown as Map<IDBValidKey, unknown>;
       case 'notetypes':
-        return this.notetypes;
+        return this.notetypes as unknown as Map<IDBValidKey, unknown>;
       case 'decks':
-        return this.decks;
+        return this.decks as unknown as Map<IDBValidKey, unknown>;
       case 'configs':
-        return this.configs;
+        return this.configs as unknown as Map<IDBValidKey, unknown>;
       case 'revlog':
-        return this.revlog;
+        return this.revlog as unknown as Map<IDBValidKey, unknown>;
       case 'events':
         return this.events as unknown as Map<IDBValidKey, unknown>;
       default:
@@ -394,7 +394,7 @@ export class Collection {
     if (!this.dels.has(store)) this.dels.set(store, new Set());
     this.dels.get(store)!.add(id);
     this.scheduleFlush();
-    if (store !== 'events') this.journal(store, id);
+    if (store !== 'events') this.journal(store, id as number);
   }
 
   private queuePut(store: StoreName, key: IDBValidKey, value: unknown) {
