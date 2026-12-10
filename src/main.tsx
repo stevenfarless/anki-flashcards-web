@@ -45,13 +45,11 @@ async function start() {
     if (document.visibilityState === 'hidden') void col.flush().catch(() => {});
   });
   window.addEventListener('pagehide', () => void col.flush().catch(() => {}));
-  // Persistent storage keeps IndexedDB from being evicted (notably iOS
-  // Safari's 7-day cap for sites not added to the home screen). If it is
-  // not granted, the app shows a non-blocking warning banner instead of
-  // silently continuing as if storage were durable.
+  // Persistent storage can reduce automatic eviction under storage
+  // pressure. Safari's seven-day inactivity cleanup is a separate policy;
+  // iPhone users should install and use the Home Screen web app.
   void refreshStorageStatus();
   void startServerSync();
 }
 
 void start();
-registerSW({ immediate: true });
