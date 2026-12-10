@@ -162,7 +162,12 @@ export function memoryFromRevlog(
     return null;
   }
 
-  let previousElapsed: number | undefined;
+  // A truncated history's first interday review is represented by the
+  // starting state, but its timestamp still anchors the next review's delta.
+  let previousElapsed: number | undefined =
+    firstLearning >= 0
+      ? undefined
+      : Math.max(0, today - dayOf(ordered[firstInterday].id, rolloverHour));
   for (const entry of ordered.slice(replayFrom)) {
     // Filtered, manual, and rescheduled rows do not participate in FSRS
     // memory replay. Only actual user ratings in normal queues are included.
