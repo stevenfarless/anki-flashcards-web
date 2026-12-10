@@ -43,7 +43,7 @@ export async function makeBackup(col: Collection, opts: { deckIds?: Set<number>;
     notes,
     cards,
     revlog: [...col.revlog.values()].filter((r) => cardIds.has(r.cardId)),
-    events: [...col.events.values()].filter((e) => cardUids.has(e.cardUid)),
+    events: [...col.events.values()].filter((e) => !deckIds || cardUids.has(e.cardUid)),
   };
   if (opts.media !== false && col.mediaNames.size) {
     backup.media = [];
