@@ -31,7 +31,7 @@ On the iPhone:
 
 If **Add to Home Screen** is missing, scroll to the bottom of the Share actions, choose **Edit Actions**, and add it.
 
-Apple's instructions: [Turn a website into an app in Safari on iPhone](https://support.apple.com/guide/iphone/turn-a-website-into-an-app-iph0f7f1f9e1/ios).
+Apple's instructions: [Turn a website into an app in Safari on iPhone](https://support.apple.com/en-az/guide/iphone/iphea86e5236/26/ios/26).
 
 ### Important: Safari and the installed app have separate storage
 
