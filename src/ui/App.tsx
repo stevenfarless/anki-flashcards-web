@@ -145,6 +145,10 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        // Never hijack the shortcut while typing: Cmd/Ctrl+K in the editor
+        // would navigate to Browse and abandon unsaved card text.
+        const t = e.target as HTMLElement | null;
+        if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
         e.preventDefault();
         focusBrowseSearch();
       }

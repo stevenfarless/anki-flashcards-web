@@ -29,6 +29,14 @@ function setScrollY(y: number) {
   window.dispatchEvent(new window.Event('scroll'));
 }
 
+// jsdom reports scrollHeight 0 for an empty document, which the NavBar
+// reads as "page cannot scroll". Set the page geometry explicitly so each
+// rendered test controls whether the page is scrollable.
+function setPageHeight(scrollHeight: number, innerHeight = 844) {
+  Object.defineProperty(document.documentElement, 'scrollHeight', { value: scrollHeight, configurable: true });
+  Object.defineProperty(window, 'innerHeight', { value: innerHeight, configurable: true });
+}
+
 describe('redesign shell tokens', () => {
   it('uses the spec accent and surface tokens', () => {
     expect(css).toContain('--accent: #4b49c8;');
@@ -75,6 +83,10 @@ describe('redesign shell tab bar', () => {
 describe('redesign shell navbar', () => {
   it('fades the title in once the page scrolls past 36px', () => {
     expect(components).toContain('window.scrollY > 36');
+    expect(components).toContain('document.documentElement.scrollHeight');
+    expect(components).toContain('window.innerHeight + 36');
+    expect(components).toContain('ResizeObserver');
+    expect(components).toContain("'resize'");
     expect(components).toContain("' scrolled'");
     expect(css).toContain('.screen > .navbar.scrolled');
     expect(css).toContain('background: var(--navbar);');
@@ -124,6 +136,7 @@ describe('NavBar (rendered)', () => {
   it('shows the nav-add by default and hides the title until scrolled', async () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
+    setPageHeight(2000);
     setScrollY(0);
     render(h(NavBar, { title: 'Decks' }), root);
     await tick();
@@ -139,6 +152,42 @@ describe('NavBar (rendered)', () => {
     setScrollY(0);
     await tick();
     expect(header.className).toBe('navbar');
+
+    render(null, root);
+    root.remove();
+  });
+
+  it('shows the title on a page that cannot scroll (#119 review blocker)', async () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    // The reviewer's exact measurement: scrollHeight == innerHeight == 844.
+    setPageHeight(844, 844);
+    setScrollY(0);
+    render(h(NavBar, { title: 'Note Types' }), root);
+    await tick();
+    const header = root.querySelector('header')!;
+    expect(header.className).toBe('navbar scrolled');
+
+    // Becoming scrollable again (e.g. content loading in) re-hides it.
+    setPageHeight(2000, 844);
+    window.dispatchEvent(new window.Event('resize'));
+    await tick();
+    expect(header.className).toBe('navbar');
+
+    render(null, root);
+    root.remove();
+  });
+
+  it('treats a few pixels of settling overshoot as unscrolled (854 vs 844)', async () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    // A real render reads scrollHeight 854 for the first ~400ms before it
+    // settles to 844; the page can never scroll past 36px either way.
+    setPageHeight(854, 844);
+    setScrollY(0);
+    render(h(NavBar, { title: 'Note Types' }), root);
+    await tick();
+    expect(root.querySelector('header')!.className).toBe('navbar scrolled');
 
     render(null, root);
     root.remove();
@@ -169,6 +218,27 @@ describe('NavBar (rendered)', () => {
 
     render(null, root);
     root.remove();
+  });
+});
+
+describe('redesign shell nav-add scope', () => {
+  it('omits the nav-add on secondary screens', () => {
+    for (const p of [
+      'src/ui/Import.tsx',
+      'src/ui/Manage.tsx',
+      'src/ui/CardInfo.tsx',
+      'src/ui/DeckOptions.tsx',
+      'src/ui/Filtered.tsx',
+      'src/ui/Browse.tsx',
+    ]) {
+      expect(read(p)).toContain('add={false}');
+    }
+  });
+
+  it('does not hijack Cmd/Ctrl+K while typing', () => {
+    expect(app).toContain("t.tagName === 'INPUT'");
+    expect(app).toContain("t.tagName === 'TEXTAREA'");
+    expect(app).toContain('t.isContentEditable');
   });
 });
 

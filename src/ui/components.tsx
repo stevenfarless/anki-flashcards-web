@@ -56,12 +56,35 @@ export function NavBar(props: {
 }) {
   // Transparent until the page scrolls past 36px, then the blurred
   // background, hairline and title fade/slide in (redesign shell).
+  // A page the user cannot scroll that far can never show its title, so
+  // treat it as scrolled instead. The 36px margin also covers the few
+  // pixels of layout settling (fonts, safe-area) right after mount, when
+  // scrollHeight briefly reads taller than the settled page.
   const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 36);
-    onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+    const update = () => {
+      const canScrollPast = document.documentElement.scrollHeight > window.innerHeight + 36;
+      setScrolled(window.scrollY > 36 || !canScrollPast);
+    };
+    update();
+    // Content height changes after mount (data loading in, fonts
+    // settling), so re-check whenever the body resizes, not just on
+    // scroll and window resize. (ResizeObserver is guarded: jsdom
+    // does not implement it, and the tests drive resize manually.)
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
+    ro?.observe(document.body);
+    const raf =
+      typeof requestAnimationFrame !== 'undefined'
+        ? requestAnimationFrame(() => requestAnimationFrame(update))
+        : 0;
+    window.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    return () => {
+      if (typeof cancelAnimationFrame !== 'undefined') cancelAnimationFrame(raf);
+      ro?.disconnect();
+      window.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+    };
   }, []);
   // Screens without their own right-side actions get the global Add: a 44px
   // circle "+" on phone, a filled "New card" pill on desktop.

@@ -408,7 +408,7 @@ export function SearchHelp() {
   ];
   return (
     <div class="screen">
-      <NavBar title="Search Syntax" backTo="browse" />
+      <NavBar title="Search Syntax" backTo="browse" add={false} />
       <div class="content">
         <div class="stat-card">
           <table class="simple">
