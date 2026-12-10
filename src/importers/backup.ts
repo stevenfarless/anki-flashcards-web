@@ -1,8 +1,9 @@
 // Full-collection backup as JSON (notes, cards, review history, decks, presets, note types, settings).
-import type { Collection } from '../core/collection';
+import { Collection } from '../core/collection';
+import { MemoryPersistence } from '../core/db';
 import type { Card, Deck, DeckConfig, Note, Notetype, Revlog, Settings } from '../core/types';
 import { formatBytes } from '../core/storage';
-import { IMPORT_LIMITS, ImportLimitError, SkipLog, unsafeMediaNameReason, type ImportLimits } from './limits';
+import { IMPORT_LIMITS, ImportLimitError, SkipLog, mediaMimeType, unsafeMediaNameReason, type ImportLimits } from './limits';
 import type { ImportResult } from './sqljs';
 
 export interface Backup {
@@ -76,6 +77,22 @@ export async function restoreBackup(
   limits: Partial<ImportLimits> = {},
 ): Promise<ImportResult> {
   const lim: ImportLimits = { ...IMPORT_LIMITS, ...limits };
+  for (const [label, value] of [
+    ['note types', b.notetypes],
+    ['decks', b.decks],
+    ['deck options', b.configs],
+    ['notes', b.notes],
+    ['cards', b.cards],
+    ['review history', b.revlog],
+  ] as const) {
+    if (!Array.isArray(value)) throw new Error(`This backup has an invalid ${label} list; restore was stopped.`);
+  }
+  if (!b.settings || typeof b.settings !== 'object' || Array.isArray(b.settings)) {
+    throw new Error('This backup has invalid settings; restore was stopped.');
+  }
+  if (b.media !== undefined && !Array.isArray(b.media)) {
+    throw new Error('This backup has an invalid media list; restore was stopped.');
+  }
   if (b.notes.length > lim.maxNotes) {
     throw new ImportLimitError(`This backup has ${b.notes.length.toLocaleString()} notes, over the ${lim.maxNotes.toLocaleString()}-note limit.`);
   }
@@ -87,9 +104,63 @@ export async function restoreBackup(
       `This backup has ${b.revlog.length.toLocaleString()} review history entries, over the ${lim.maxRevlog.toLocaleString()}-entry limit.`,
     );
   }
+
   const log = new SkipLog(lim.maxSkippedReported);
-  if (replace) await col.wipe();
-  col.bulk('Restore', (api) => {
+  const mediaRows = b.media ?? [];
+  if (mediaRows.length > lim.maxMediaFiles) {
+    throw new ImportLimitError(
+      `This backup has ${mediaRows.length.toLocaleString()} media files, over the ${lim.maxMediaFiles.toLocaleString()}-file limit.`,
+    );
+  }
+
+  // Validate every media entry before mutating either the live collection or
+  // the staging collection. Invalid base64 must never fail after records have
+  // already been applied.
+  const mediaPlan: { name: string; mime: string; base64: string; size: number }[] = [];
+  let totalMediaBytes = 0;
+  for (const item of mediaRows) {
+    if (!item || typeof item.name !== 'string' || typeof item.base64 !== 'string') {
+      throw new Error('This backup contains a malformed media entry; restore was stopped.');
+    }
+    const unsafe = unsafeMediaNameReason(item.name);
+    if (unsafe) {
+      log.add('media', item.name, `skipped: ${unsafe}`);
+      continue;
+    }
+    const mime = mediaMimeType(item.name);
+    if (!mime) {
+      log.add('media', item.name, 'skipped: this file type is not supported (images and audio only)');
+      continue;
+    }
+    const estimatedSize = Math.floor((item.base64.length * 3) / 4);
+    if (estimatedSize > lim.maxMediaFileBytes) {
+      log.add('media', item.name, `skipped: ${formatBytes(estimatedSize)} is over the ${formatBytes(lim.maxMediaFileBytes)} per-file media limit`);
+      continue;
+    }
+    let size: number;
+    try {
+      size = atob(item.base64).length;
+    } catch {
+      throw new Error(`Backup media "${item.name}" contains invalid base64 data; restore was stopped.`);
+    }
+    if (size > lim.maxMediaFileBytes) {
+      log.add('media', item.name, `skipped: ${formatBytes(size)} is over the ${formatBytes(lim.maxMediaFileBytes)} per-file media limit`);
+      continue;
+    }
+    if (totalMediaBytes + size > lim.maxMediaTotalBytes) {
+      log.add('media', item.name, `skipped: total media size is over the ${formatBytes(lim.maxMediaTotalBytes)} limit`);
+      continue;
+    }
+    totalMediaBytes += size;
+    mediaPlan.push({ name: item.name, mime, base64: item.base64, size });
+  }
+
+  // A replacement is built away from the live collection. Its records and
+  // media are committed to the live database together in replaceWith().
+  const target = replace ? new Collection(new MemoryPersistence(false)) : col;
+  if (replace) await target.load();
+
+  target.bulk('Restore', (api) => {
     for (const n of b.notetypes) api.putNotetype(n);
     for (const c of b.configs) api.putConfig(c);
     for (const d of b.decks) api.putDeck(d);
@@ -97,33 +168,20 @@ export async function restoreBackup(
     for (const c of b.cards) api.putCard(c);
     for (const r of b.revlog) api.putRevlog(r);
   });
-  if (replace) col.saveSettings(b.settings);
+  if (replace) target.saveSettings(b.settings);
+
   let media = 0;
-  let totalMediaBytes = 0;
-  for (const m of b.media ?? []) {
-    const unsafe = unsafeMediaNameReason(m.name);
-    if (unsafe) {
-      log.add('media', m.name, `skipped: ${unsafe}`);
-      continue;
-    }
-    // Base64 is ~4/3 the size of the bytes it carries.
-    const size = Math.floor(m.base64.length * 0.75);
-    if (size > lim.maxMediaFileBytes) {
-      log.add('media', m.name, `skipped: ${formatBytes(size)} is over the ${formatBytes(lim.maxMediaFileBytes)} per-file media limit`);
-      continue;
-    }
-    if (totalMediaBytes + size > lim.maxMediaTotalBytes) {
-      log.add('media', m.name, `skipped: total media size is over the ${formatBytes(lim.maxMediaTotalBytes)} limit`);
-      continue;
-    }
-    const bin = atob(m.base64);
+  for (const item of mediaPlan) {
+    const bin = atob(item.base64);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    await col.putMedia(m.name, new Blob([bytes], { type: m.type }));
-    totalMediaBytes += size;
+    await target.putMedia(item.name, new Blob([bytes], { type: item.mime }));
     media++;
   }
-  await col.flush();
+
+  await target.flush();
+  if (replace) await col.replaceWith(target);
+
   return {
     format: 'Backup (.json)',
     notesAdded: b.notes.length,
