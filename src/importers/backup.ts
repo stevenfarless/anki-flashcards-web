@@ -1,7 +1,7 @@
 // Full-collection backup as JSON (notes, cards, review history, decks, presets, note types, settings).
 import { Collection } from '../core/collection';
 import { MemoryPersistence } from '../core/db';
-import type { Card, Deck, DeckConfig, Note, Notetype, Revlog, Settings } from '../core/types';
+import type { Card, Deck, DeckConfig, Note, Notetype, Revlog, ReviewEvent, Settings } from '../core/types';
 import { formatBytes } from '../core/storage';
 import { IMPORT_LIMITS, ImportLimitError, SkipLog, mediaMimeType, unsafeMediaNameReason, type ImportLimits } from './limits';
 import type { ImportResult } from './sqljs';
@@ -44,7 +44,6 @@ export async function makeBackup(col: Collection, opts: { deckIds?: Set<number>;
     cards,
     revlog: [...col.revlog.values()].filter((r) => cardIds.has(r.cardId)),
     events: [...col.events.values()].filter((e) => cardUids.has(e.cardUid)),
-    events: [...col.events.values()].filter((e) => cards.some((c) => c.uid === e.cardUid)),
   };
   if (opts.media !== false && col.mediaNames.size) {
     backup.media = [];
@@ -98,14 +97,6 @@ export async function restoreBackup(
   }
   if (b.media !== undefined && !Array.isArray(b.media)) {
     throw new Error('This backup has an invalid media list; restore was stopped.');
-  }
-  if (b.events !== undefined && !Array.isArray(b.events)) {
-    throw new Error('This backup has an invalid review event list; restore was stopped.');
-  }
-  if ((b.events?.length ?? 0) > lim.maxRevlog) {
-    throw new ImportLimitError(
-      `This backup has ${b.events!.length.toLocaleString()} review events, over the ${lim.maxRevlog.toLocaleString()}-event limit.`,
-    );
   }
   if (b.events !== undefined && !Array.isArray(b.events)) {
     throw new Error('This backup has an invalid review event list; restore was stopped.');
@@ -191,7 +182,6 @@ export async function restoreBackup(
     for (const n of b.notes) api.putNote(n);
     for (const c of b.cards) api.putCard(c);
     for (const r of b.revlog) api.putRevlog(r);
-    for (const e of b.events ?? []) api.putEvent(e);
     for (const e of b.events ?? []) api.putEvent(e);
   });
   if (replace) target.saveSettings(b.settings);
