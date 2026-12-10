@@ -523,8 +523,13 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     if (vert) {
       // Vertical swipe, kept from the old card area: only when the visible
       // face has nothing to scroll, so a scroll never grades by accident.
+      // The scroller is the .card-host inside the face, not the face
+      // itself: the face is overflow:hidden with a flex-constrained child,
+      // so its scrollHeight always equals its clientHeight and a guard
+      // measured on the face would be dead.
       const face = (e.currentTarget as HTMLElement).querySelector(showRef.current ? '.back-face' : '.card-front');
-      const scrollable = face ? face.scrollHeight > face.clientHeight + 4 : false;
+      const host = face?.querySelector('.card-host');
+      const scrollable = host ? host.scrollHeight > host.clientHeight + 4 : false;
       if (!scrollable) runGesture(col.settings.swipe[dy > 0 ? 'down' : 'up']);
       (e.currentTarget as HTMLElement).blur?.();
       return;
@@ -577,6 +582,12 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
       </span>
     </div>
   );
+  // Swipe tags name the grade the swipe would give, from the configured
+  // swipe actions — never a hardcoded Again/Good. Before the reveal a
+  // swipe only reveals, so no tag shows then; a non-grade action
+  // (undo, bury, …) has no tag either.
+  const leftSwipeRating = RATING_VALUE[col.settings.swipe.left];
+  const rightSwipeRating = RATING_VALUE[col.settings.swipe.right];
   const tagOpacity = (dir: 'left' | 'right') => {
     if (!drag) return 0;
     const dx = drag.dx;
@@ -643,12 +654,16 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
                 }
               }}
             >
-              <span class="swipe-tag again" style={{ opacity: tagOpacity('left') }}>
-                Again
-              </span>
-              <span class="swipe-tag good" style={{ opacity: tagOpacity('right') }}>
-                Good
-              </span>
+              {showAnswer && leftSwipeRating !== undefined && (
+                <span class={`swipe-tag left ${RATING_CLASS[leftSwipeRating]}`} style={{ opacity: tagOpacity('left') }}>
+                  {RATING_NAMES[leftSwipeRating]}
+                </span>
+              )}
+              {showAnswer && rightSwipeRating !== undefined && (
+                <span class={`swipe-tag right ${RATING_CLASS[rightSwipeRating]}`} style={{ opacity: tagOpacity('right') }}>
+                  {RATING_NAMES[rightSwipeRating]}
+                </span>
+              )}
               {card.flag > 0 && <div class="flag-strip" style={{ background: FLAG_COLORS[card.flag] }} />}
               {col.hasTag(card.noteId, 'marked') && <div class="mark-star">★</div>}
               <div class="card-inner">

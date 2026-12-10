@@ -154,6 +154,30 @@ describe('Study screen structure', () => {
     expect(tabIndexes).toBe(1);
   });
 
+  it('the vertical-swipe guard measures the .card-host scroller, not the face', () => {
+    // The face is overflow:hidden with a flex-constrained child, so its
+    // scrollHeight always equals its clientHeight and a guard measured on
+    // it would be dead; the real scroller is the .card-host inside it.
+    expect(study).toContain("face?.querySelector('.card-host')");
+    expect(study).toContain('host.scrollHeight > host.clientHeight');
+    expect(study).not.toContain('face.scrollHeight');
+  });
+
+  it('swipe tags reflect the configured swipe actions, only after the reveal', () => {
+    // Before the reveal a swipe only reveals, and a non-grade action has
+    // no tag, so the tags are rendered only when the swipe would grade.
+    expect(study).toContain('RATING_VALUE[col.settings.swipe.left]');
+    expect(study).toContain('RATING_VALUE[col.settings.swipe.right]');
+    expect(study).toContain('showAnswer && leftSwipeRating !== undefined');
+    expect(study).toContain('showAnswer && rightSwipeRating !== undefined');
+    expect(study).not.toContain('class="swipe-tag again"');
+    expect(study).not.toContain('class="swipe-tag good"');
+    expect(css).toContain('.swipe-tag.left { left: 22px;');
+    expect(css).toContain('.swipe-tag.right { right: 22px;');
+    expect(css).toContain('.swipe-tag.hard { color: var(--orange); background: var(--orange-tint); }');
+    expect(css).toContain('.swipe-tag.easy { color: var(--teal); background: var(--teal-tint); }');
+  });
+
   it('grades from real scheduler intervals, never hard-coded ones', () => {
     expect(study).toContain('formatInterval(previews[r].secs)');
     expect(study).not.toContain('<10 min');
@@ -287,6 +311,70 @@ describe('Study screen behaviour', () => {
     await tick();
     expect(root.querySelector('.finished')).not.toBeNull();
     expect(root.querySelector('.finished')?.textContent).toContain('Done for now');
+  });
+
+  it('a vertical drag on a scrollable long card scrolls instead of grading', async () => {
+    const deck = col.getOrCreateDeck('Long');
+    const longBack = Array.from({ length: 40 }, (_, i) => `answer line ${i + 1}`).join('<br>');
+    col.addNote(NT_BASIC, ['q1', longBack], [], deck.id);
+    mount(deck.id);
+    await tick();
+    await tick();
+    await reveal();
+    // jsdom has no layout, so the real scroller's metrics are stubbed to
+    // the values measured on a 40-line card: the face reports 480/480
+    // (not scrollable) while the .card-host inside it is 1206/412.
+    const host = root.querySelector('.back-face .card-host') as HTMLElement;
+    expect(host).not.toBeNull();
+    Object.defineProperty(host, 'scrollHeight', { value: 1206, configurable: true });
+    Object.defineProperty(host, 'clientHeight', { value: 412, configurable: true });
+    const cardEl = root.querySelector('.study-card') as HTMLElement;
+    // Vertical drag up: the default up swipe is Easy, which would grade
+    // if the guard measured the face instead of the host.
+    pointer(cardEl, 'pointerdown', 200, 300);
+    pointer(cardEl, 'pointermove', 200, 180);
+    pointer(cardEl, 'pointerup', 200, 180);
+    await tick();
+    await tick();
+    // Still on the answer side of the same card: no grade landed, no
+    // revlog row written.
+    expect(gradeButtons().length).toBe(4);
+    expect(root.querySelector('.finished')).toBeNull();
+    expect((root.querySelector('.study-progress i') as HTMLElement).style.width).toBe('0%');
+  });
+
+  it('a vertical drag on a short card still grades (up is Easy by default)', async () => {
+    col.saveSettings({ learnAheadMins: 0 });
+    const deck = seedDeck('Short', ['q1']);
+    mount(deck.id);
+    await tick();
+    await tick();
+    await reveal();
+    const cardEl = root.querySelector('.study-card') as HTMLElement;
+    pointer(cardEl, 'pointerdown', 200, 300);
+    pointer(cardEl, 'pointermove', 200, 180);
+    pointer(cardEl, 'pointerup', 200, 180);
+    await tick();
+    await tick();
+    // Easy graduates the only card with learn-ahead off: finished state.
+    expect(root.querySelector('.finished')).not.toBeNull();
+  });
+
+  it('swipe tags name the remapped grade and stay hidden before the reveal', async () => {
+    col.saveSettings({ swipe: { left: 'hard', right: 'easy', up: 'easy', down: 'hard' } });
+    const deck = seedDeck('Remap', ['q1']);
+    mount(deck.id);
+    await tick();
+    await tick();
+    // Before the reveal a swipe only reveals: no tag at all.
+    expect(root.querySelector('.swipe-tag')).toBeNull();
+    await reveal();
+    const leftTag = root.querySelector('.swipe-tag.left') as HTMLElement;
+    const rightTag = root.querySelector('.swipe-tag.right') as HTMLElement;
+    expect(leftTag.textContent).toBe('Hard');
+    expect(leftTag.classList.contains('hard')).toBe(true);
+    expect(rightTag.textContent).toBe('Easy');
+    expect(rightTag.classList.contains('easy')).toBe(true);
   });
 
   it('swiping left grades Again and the card comes back this session', async () => {
