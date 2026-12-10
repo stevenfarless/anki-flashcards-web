@@ -65,10 +65,10 @@ export function isBackup(v: unknown): v is Backup {
 }
 
 /**
- * Restores a backup. With `replace`, the current collection is wiped first; otherwise records are
- * merged (same ids overwrite). Record counts and media are capped like any
- * other import; unsafe media names are skipped and reported instead of
- * being stored.
+ * Restores a backup. With `replace`, the backup is staged separately and
+ * committed as one atomic collection replacement; otherwise records are
+ * merged (same ids overwrite). Record counts and media are capped, and
+ * unsafe or unsupported media names are skipped and reported.
  */
 export async function restoreBackup(
   col: Collection,
@@ -116,7 +116,7 @@ export async function restoreBackup(
   // Validate every media entry before mutating either the live collection or
   // the staging collection. Invalid base64 must never fail after records have
   // already been applied.
-  const mediaPlan: { name: string; mime: string; base64: string; size: number }[] = [];
+  const mediaPlan: { name: string; mime: string; base64: string }[] = [];
   let totalMediaBytes = 0;
   for (const item of mediaRows) {
     if (!item || typeof item.name !== 'string' || typeof item.base64 !== 'string') {
@@ -152,7 +152,7 @@ export async function restoreBackup(
       continue;
     }
     totalMediaBytes += size;
-    mediaPlan.push({ name: item.name, mime, base64: item.base64, size });
+    mediaPlan.push({ name: item.name, mime, base64: item.base64 });
   }
 
   // A replacement is built away from the live collection. Its records and
