@@ -8,6 +8,7 @@ import {
   type Notetype,
   type Rating,
   type Revlog,
+  type ReviewEvent,
   RevlogType,
   SCHEMA_VERSION,
   type Settings,
@@ -81,7 +82,7 @@ interface Gathered {
 interface UndoEntry {
   label: string;
   /** store -> key -> previous value (undefined = did not exist). */
-  before: Map<StoreName, Map<number, unknown>>;
+  before: Map<StoreName, Map<IDBValidKey, unknown>>;
   /** Card answered, so the study screen can show it again. */
   cardId?: number;
   /** In-flight answer intent key; undoing the answer frees the tap to be re-answered. */
@@ -99,6 +100,8 @@ export class Collection {
   decks = new Map<number, Deck>();
   configs = new Map<number, DeckConfig>();
   revlog = new Map<number, Revlog>();
+  /** Immutable local review log; pending events are also the future sync outbox. */
+  events = new Map<string, ReviewEvent>();
   settings: Settings = CLONE(DEFAULT_SETTINGS);
   mediaNames = new Set<string>();
 
@@ -146,12 +149,14 @@ export class Collection {
     this.decks.clear();
     this.configs.clear();
     this.revlog.clear();
+    this.events.clear();
     for (const c of all.cards as Card[]) this.cards.set(c.id, c);
     for (const n of all.notes as Note[]) this.notes.set(n.id, n);
     for (const n of all.notetypes as Notetype[]) this.notetypes.set(n.id, n);
     for (const d of all.decks as Deck[]) this.decks.set(d.id, d);
     for (const c of all.configs as DeckConfig[]) this.configs.set(c.id, c);
     for (const r of all.revlog as Revlog[]) this.revlog.set(r.id, r);
+    for (const e of all.events as ReviewEvent[]) this.events.set(e.eventId, e);
     this.reseedLastId();
     this.migrateIdentity();
     const meta = all.meta as { key: string; value: unknown }[];
@@ -289,7 +294,7 @@ export class Collection {
 
   // ---------- persistence + undo ----------
 
-  private mapFor(store: StoreName): Map<number, unknown> {
+  private mapFor(store: StoreName): Map<IDBValidKey, unknown> {
     switch (store) {
       case 'cards':
         return this.cards;
@@ -303,12 +308,14 @@ export class Collection {
         return this.configs;
       case 'revlog':
         return this.revlog;
+      case 'events':
+        return this.events as unknown as Map<IDBValidKey, unknown>;
       default:
         throw new Error(`no map for ${store}`);
     }
   }
 
-  private record(store: StoreName, id: number) {
+  private record(store: StoreName, id: IDBValidKey) {
     if (!this.op) return;
     let m = this.op.before.get(store);
     if (!m) this.op.before.set(store, (m = new Map()));
@@ -339,6 +346,12 @@ export class Collection {
    * bumping it (a fresh local mutation); a caller restoring an older snapshot
    * (undo) or applying a remote record keeps the rev it carries.
    */
+  private putEvent(event: ReviewEvent) {
+    this.record('events', event.eventId);
+    this.events.set(event.eventId, event);
+    this.queuePut('events', event.eventId, event);
+  }
+
   private stampIdentity(store: StoreName, value: { id: number }) {
     const v = value as unknown as Record<string, unknown>;
     if (store === 'revlog') {
@@ -369,7 +382,7 @@ export class Collection {
   }
   private journalDirty = false;
 
-  private remove(store: StoreName, id: number) {
+  private remove(store: StoreName, id: IDBValidKey) {
     this.record(store, id);
     const map = this.mapFor(store);
     const prev = map.get(id);
@@ -381,7 +394,7 @@ export class Collection {
     if (!this.dels.has(store)) this.dels.set(store, new Set());
     this.dels.get(store)!.add(id);
     this.scheduleFlush();
-    this.journal(store, id);
+    if (store !== 'events') this.journal(store, id);
   }
 
   private queuePut(store: StoreName, key: IDBValidKey, value: unknown) {
@@ -573,6 +586,7 @@ export class Collection {
     for (const [store, m] of entry.before) {
       for (const [id, prev] of m) {
         if (prev === undefined) this.remove(store, id);
+        else if (store === 'events') this.putEvent(CLONE(prev) as ReviewEvent);
         else this.put(store, CLONE(prev) as { id: number });
       }
     }
@@ -1629,6 +1643,7 @@ export class Collection {
       putDeck: (d) => this.put('decks', d),
       putConfig: (c) => this.put('configs', c),
       putRevlog: (r) => this.put('revlog', r),
+      putEvent: (e) => this.putEvent(e),
       removeCard: (id) => this.remove('cards', id),
       newId: () => this.newId(),
     };
@@ -1676,7 +1691,7 @@ export class Collection {
       const rows = new Map<IDBValidKey, unknown>();
       for (const value of all[store] ?? []) {
         const record = value as Record<string, unknown>;
-        const key = store === 'meta' ? record.key : store === 'media' ? record.name : record.id;
+        const key = store === 'meta' ? record.key : store === 'media' ? record.name : store === 'events' ? record.eventId : record.id;
         if (typeof key !== 'string' && typeof key !== 'number') {
           throw new Error(`Staged collection contains a row without a valid ${store} key`);
         }
@@ -1728,6 +1743,7 @@ export interface BulkApi {
   putDeck(d: Deck): void;
   putConfig(c: DeckConfig): void;
   putRevlog(r: Revlog): void;
+  putEvent(e: ReviewEvent): void;
   removeCard(id: number): void;
   newId(): number;
 }
