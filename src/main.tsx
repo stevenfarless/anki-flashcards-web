@@ -16,6 +16,19 @@ async function start() {
   }
   applyTheme();
   render(<App />, root);
+  // Prompt before activating an update so an in-progress study session is not
+  // interrupted. The app shell is precached, so navigation falls back to the
+  // local index.html when the device is offline.
+  let updateSW: (reloadPage?: boolean) => Promise<void> = async () => {};
+  updateSW = registerSW({
+    immediate: true,
+    onNeedRefresh() {
+      toast('A new version is ready.', { label: 'Update', run: () => void updateSW(true) });
+    },
+    onOfflineReady() {
+      toast('The app is ready to use offline.');
+    },
+  });
   // A failed flush keeps its data queued for retry (see Collection.flush),
   // but the user must hear about it: surface it here instead of letting it
   // fail silently or as an unhandled rejection.
