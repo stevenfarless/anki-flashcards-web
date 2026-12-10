@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { deleteDB, openDB } from 'idb';
+import { openDB } from 'idb';
 import { describe, expect, it } from 'vitest';
 import { checkStorageStatus, formatBytes, flushErrorMessage, isQuotaError } from '../src/core/storage';
 import { IdbPersistence, type StoreName } from '../src/core/db';
@@ -30,7 +30,6 @@ describe('IndexedDB review-event store migration', () => {
     puts.set('events', new Map([['event-1', { eventId: 'event-1' }]]));
     await persistence.write(puts, new Map());
     expect((await persistence.loadAll()).events).toEqual([{ eventId: 'event-1' }]);
-    await deleteDB(name);
   });
 });
 
