@@ -1509,7 +1509,13 @@ export class Collection {
     const w = normalizeWeights(conf.fsrsParams);
     // Same historical-retention rule as nextStates: the SM-2 fallback derives state with
     // historical retention (default 0.9), not desired retention.
-    const mem = currentMemory(c, w, conf.historicalRetention ?? 0.9, this.revlogByCard.get(c.id) ?? [], { today: this.today, rolloverHour: this.settings.rolloverHour });
+    const mem = currentMemory(
+      c,
+      w,
+      conf.historicalRetention ?? 0.9,
+      this.revlogByCard.get(c.id) ?? [],
+      { today: this.today, rolloverHour: this.settings.rolloverHour },
+    );
     if (!mem) return undefined;
     const elapsed = elapsedDays(c, { today: this.today, rolloverHour: this.settings.rolloverHour });
     return retrievability(w, elapsed, mem.stability);
