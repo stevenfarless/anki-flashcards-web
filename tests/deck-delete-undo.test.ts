@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Collection, DEFAULT_DECK_ID, DELETE_UNDO_MS } from '../src/core/collection';
 import { MemoryPersistence } from '../src/core/db';
-import { NT_BASIC } from '../src/core/notetypes';
+import { NT_BASIC, NT_REVERSED } from '../src/core/notetypes';
 import { CardState } from '../src/core/types';
 
 // Deck delete with a real Undo toast (#125, follow-up to #113). The delete
@@ -28,6 +28,21 @@ async function make(nNotes = 3) {
 
 function deleteEvents(col: Collection) {
   return [...col.events.values()].filter((e) => e.manual?.action === 'delete');
+}
+
+// Parent Lang with a nested filtered deck Lang::Cram pulling cards from
+// Lang::Words, whose name sorts after it: the trap case for the delete
+// order (the filtered deck must empty before any deck is deleted, or its
+// cards return home to an already-deleted deck).
+async function makeNestedFiltered(persistence = new MemoryPersistence()) {
+  const col = new Collection(persistence);
+  col.clock = () => T0;
+  await col.load();
+  const words = col.getOrCreateDeck('Lang::Words');
+  for (let i = 0; i < 3; i++) col.addNote(NT_BASIC, [`q${i}`, `a${i}`], [], words.id);
+  const cram = col.createFiltered('Lang::Cram', { search: 'q0 or q1', limit: 10, order: 'added', reschedule: true });
+  expect([...col.cards.values()].filter((c) => c.deckId === cram.id)).toHaveLength(2);
+  return { col, parent: col.deckByName('Lang')!, words, cram };
 }
 
 describe('deck delete undo', () => {
@@ -54,8 +69,11 @@ describe('deck delete undo', () => {
     expect(col.cards.size).toBe(0);
     expect(col.notes.size).toBe(0);
     expect(col.counts(deck.id)).toEqual({ new: 0, learn: 0, review: 0 });
-    // Nothing syncs during the window: no delete events, and begin adds no
-    // journal entries or pending events of its own.
+    // For a plain deck, nothing syncs during the window: no delete events,
+    // and begin adds no journal entries or pending events of its own.
+    // (A filtered deck's return-home puts and the renamed-Default rename
+    // put are journaled immediately; those intermediate states converge at
+    // finalize/cancel.)
     expect(deleteEvents(col)).toHaveLength(0);
     expect(col.pendingSyncCount()).toBe(syncBefore);
 
@@ -201,6 +219,62 @@ describe('deck delete undo', () => {
     expect(col.cards.size).toBe(3);
     expect(deleteEvents(col)).toHaveLength(0);
     expect(col.pendingChanges(50).filter((c) => c.store === 'decks' && c.data === null)).toHaveLength(1);
+  });
+
+  it('deleting a parent with a nested filtered deck deletes the cards it returned home', async () => {
+    const persistence = new MemoryPersistence();
+    const { col, parent } = await makeNestedFiltered(persistence);
+
+    expect(col.beginDeckDelete(parent.id)).toBe(true);
+    // The Cram cards went home to Lang::Words before any deck was deleted,
+    // so they were deleted with it: no cards left pointing at a deleted deck.
+    expect(col.cards.size).toBe(0);
+    expect(col.notes.size).toBe(0);
+    expect(col.decks.has(parent.id)).toBe(false);
+
+    expect(col.finalizeDeckDelete(parent.id)).toBe(true);
+    expect(deleteEvents(col)).toHaveLength(3);
+    expect(col.pendingChanges(50).filter((c) => c.store === 'cards' && c.data === null)).toHaveLength(3);
+    expect(col.pendingChanges(50).filter((c) => c.store === 'decks' && c.data === null)).toHaveLength(3);
+
+    await col.flush();
+    const reloaded = new Collection(persistence);
+    reloaded.clock = () => T0;
+    await reloaded.load();
+    expect(reloaded.cards.size).toBe(0);
+    expect(deleteEvents(reloaded)).toHaveLength(3);
+  });
+
+  it('deleteDeck (immediate path) deletes the same nested filtered-deck cards', async () => {
+    const { col, parent } = await makeNestedFiltered();
+    col.deleteDeck(parent.id);
+    expect(col.cards.size).toBe(0);
+    expect(col.notes.size).toBe(0);
+    expect(deleteEvents(col)).toHaveLength(3);
+  });
+
+  it('cancel does not clobber a shared note edited through a surviving card during the window', async () => {
+    const { col, deck } = await make(0);
+    const other = col.getOrCreateDeck('Other');
+    const note = col.addNote(NT_REVERSED, ['front', 'back'], [], deck.id);
+    const cards = col.cardsOfNote(note.id);
+    expect(cards).toHaveLength(2);
+    col.setDeck([cards[1].id], other.id); // one card survives in Other
+
+    expect(col.beginDeckDelete(deck.id)).toBe(true);
+    expect(col.notes.has(note.id)).toBe(true); // the surviving card keeps it
+    expect(col.cards.size).toBe(1);
+
+    // Edit the note through the surviving card during the window.
+    col.updateNote({ ...col.notes.get(note.id)!, fields: ['edited', 'back'] });
+
+    expect(col.cancelDeckDelete(deck.id)).toBe(true);
+    expect(col.notes.get(note.id)?.fields).toEqual(['edited', 'back']);
+    // The deck's own card is back in place.
+    expect(col.cards.get(cards[0].id)?.deckId).toBe(deck.id);
+    // (updateNote also regenerates the deck card's ord as a new card while
+    // it is pending-deleted, so the total is 3, not 2; that is pre-existing
+    // updateNote behaviour, the same as editing after an immediate delete.)
   });
 
   it('a delete interrupted by reload finalizes on load', async () => {

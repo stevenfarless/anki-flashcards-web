@@ -1792,11 +1792,16 @@ export class Collection {
   deleteDeck(deckId: number) {
     // Card deletion is final (see deleteCardsAndOrphanNotes), so the whole
     // deck delete is not undoable either: undo could not restore the cards.
+    const subtree = this.deckAndChildren(deckId);
     this.transact(
       'Delete deck',
       () => {
-      for (const d of this.deckAndChildren(deckId).reverse()) {
-        if (d.dyn) this.emptyFiltered(d.id);
+      // Empty filtered decks first, for the same reason as
+      // beginDeckDelete: a home deck sorting after its filtered deck
+      // would otherwise be deleted before the filtered deck empties into
+      // it, stranding cards with a deckId pointing at a deleted deck.
+      for (const d of subtree) if (d.dyn) this.emptyFiltered(d.id);
+      for (const d of [...subtree].reverse()) {
         const cards = [...this.cards.values()].filter((c) => c.deckId === d.id);
         this.deleteCardsAndOrphanNotes(cards.map((c) => c.id));
         if (d.id === DEFAULT_DECK_ID) {
@@ -1849,8 +1854,15 @@ export class Collection {
     this.transact(
       'Delete deck',
       () => {
+        // Empty every filtered deck in the subtree first. A filtered
+        // deck's cards return home unconditionally, and a home deck that
+        // sorts after the filtered deck would be deleted before it in the
+        // reverse loop below; emptying first guarantees the returned cards
+        // land in a live deck and are then deleted with it, instead of
+        // being stranded with a deckId pointing at a deleted deck (#134
+        // review: nested filtered deck inside a deleted parent).
+        for (const d of subtree) if (d.dyn) this.emptyFiltered(d.id);
         for (const d of [...subtree].reverse()) {
-          if (d.dyn) this.emptyFiltered(d.id);
           // Cards still in the deck after emptyFiltered are the ones this
           // delete destroys; a filtered deck's cards returned home instead.
           for (const c of [...this.cards.values()].filter((c) => c.deckId === d.id)) {
@@ -1900,7 +1912,12 @@ export class Collection {
       () => {
         for (const deck of pending.decks) this.restoreRecord('decks', deck);
         for (const card of pending.cards) this.restoreRecord('cards', card);
-        for (const note of pending.notes) this.restoreRecord('notes', note);
+        // A note that still exists live was never removed: a surviving
+        // card references it. It needs no restoring, and restoring it
+        // would clobber an edit made through that card during the window.
+        for (const note of pending.notes) {
+          if (!this.notes.has(note.id)) this.restoreRecord('notes', note);
+        }
       },
       { undoable: false },
     );
