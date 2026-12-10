@@ -488,6 +488,27 @@ describe('durable review event log', () => {
     expect(events.map((event) => event.deckUid)).toEqual([deck.uid, deck.uid]);
   });
 
+  it('rotates legacy device sequence once so preview-only history does not create event gaps', async () => {
+    const persistence = new MemoryPersistence();
+    persistence.data.set('meta', new Map<IDBValidKey, unknown>([
+      ['device', { key: 'device', value: { deviceId: 'legacy-device' } }],
+      ['deviceSequence', { key: 'deviceSequence', value: 27 }],
+    ]));
+    const col = new Collection(persistence);
+    col.clock = () => T0;
+    await col.load();
+    expect(col.deviceId).not.toBe('legacy-device');
+    expect(col.deviceSequence).toBe(0);
+    const migratedId = col.deviceId;
+    await col.flush();
+
+    const reloaded = new Collection(persistence);
+    reloaded.clock = () => T0;
+    await reloaded.load();
+    expect(reloaded.deviceId).toBe(migratedId);
+    expect(reloaded.deviceSequence).toBe(0);
+  });
+
   it('keeps preview-only filtered reviews out of the sync event log and sequence', async () => {
     const { col, deck } = await make(1);
     const filtered = col.createFiltered('Preview', { search: 'q0', limit: 10, order: 'added', reschedule: false });
