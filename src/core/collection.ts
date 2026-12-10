@@ -1252,6 +1252,38 @@ export class Collection {
     return row;
   }
 
+  private recordManualEvent(
+    baseState: Card,
+    revlog: Revlog,
+    manual: NonNullable<ReviewEvent['manual']>,
+    occurredAt: number,
+  ) {
+    const homeDeck = this.decks.get(baseState.odid ?? baseState.deckId);
+    if (!homeDeck?.uid || revlog.deviceSequence === undefined) {
+      throw new Error('Manual event is missing stable deck or device identity');
+    }
+    const resultCard = this.cards.get(baseState.id);
+    if (!resultCard) throw new Error('Manual event card disappeared during its transaction');
+    this.putEvent({
+      v: 1,
+      eventId: revlog.eventId,
+      kind: 'manual',
+      cardUid: baseState.uid,
+      deckUid: homeDeck.uid,
+      deviceId: this.deviceId,
+      deviceSequence: revlog.deviceSequence,
+      occurredAt,
+      baseRev: baseState.rev,
+      baseState: CLONE(baseState),
+      rating: 0,
+      timeMs: 0,
+      sched: null,
+      manual,
+      result: { card: CLONE(resultCard), revlog: CLONE(revlog) },
+      delivery: 'pending',
+    });
+  }
+
   // ---------- card actions ----------
 
   private cardOp(label: string, ids: number[], fn: (c: Card) => Card | null) {
@@ -1307,11 +1339,13 @@ export class Collection {
       for (const id of ids) {
         const c = this.cards.get(id);
         if (!c) continue;
-        const home = this.returnHome(c);
-        this.put('cards', {
-          ...home,
+        const baseState = CLONE(c);
+        const newPosition = pos++;
+        const now = this.clock();
+        const next = {
+          ...this.returnHome(c),
           state: CardState.New,
-          due: pos++,
+          due: newPosition,
           ivl: 0,
           ease: 0,
           step: 0,
@@ -1320,9 +1354,20 @@ export class Collection {
           lastReview: undefined,
           reps: resetCounts ? 0 : c.reps,
           lapses: resetCounts ? 0 : c.lapses,
-          mod: this.clock(),
+          mod: now,
+        };
+        this.put('cards', next);
+        const revlog = this.addRevlog({
+          cardId: id,
+          occurredAt: now,
+          ease: 0,
+          ivl: 0,
+          lastIvl: c.ivl,
+          factor: 0,
+          time: 0,
+          type: RevlogType.Manual,
         });
-        this.addRevlog({ cardId: id, ease: 0, ivl: 0, lastIvl: c.ivl, factor: 0, time: 0, type: RevlogType.Manual });
+        this.recordManualEvent(baseState, revlog, { action: 'forget', resetCounts, newPosition }, now);
       }
     });
   }
@@ -1334,17 +1379,32 @@ export class Collection {
       for (const id of ids) {
         const c = this.cards.get(id);
         if (!c) continue;
+        const baseState = CLONE(c);
         const ivl = changeIvl || c.state !== CardState.Review ? Math.max(1, days) : c.ivl;
-        this.put('cards', {
+        const dueDay = today + days;
+        const ease = c.ease || this.configForCard(c).startingEase;
+        const now = this.clock();
+        const next = {
           ...this.returnHome(c),
           state: CardState.Review,
-          due: today + days,
+          due: dueDay,
           ivl,
-          ease: c.ease || this.configForCard(c).startingEase,
+          ease,
           step: 0,
-          mod: this.clock(),
+          mod: now,
+        };
+        this.put('cards', next);
+        const revlog = this.addRevlog({
+          cardId: id,
+          occurredAt: now,
+          ease: 0,
+          ivl,
+          lastIvl: c.ivl,
+          factor: Math.round((c.ease || 2.5) * 1000),
+          time: 0,
+          type: RevlogType.Manual,
         });
-        this.addRevlog({ cardId: id, ease: 0, ivl, lastIvl: c.ivl, factor: Math.round((c.ease || 2.5) * 1000), time: 0, type: RevlogType.Manual });
+        this.recordManualEvent(baseState, revlog, { action: 'setDueDate', dueDay, interval: ivl, ease }, now);
       }
     });
   }
