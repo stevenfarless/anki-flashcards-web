@@ -1079,6 +1079,7 @@ export class Collection {
               type: RevlogType.Filtered,
             },
             eventId,
+            false,
           );
           if (rating === 1) session?.previewHold.set(card.id, now + 60_000);
           else {
@@ -1088,7 +1089,12 @@ export class Collection {
           return;
         }
 
-        const outcome = nextStates(card, this.schedContext(card), this.revlogByCard.get(card.id) ?? [])[rating];
+        const sched = this.schedContext(card);
+        sched.now = now;
+        sched.today = today;
+        const priorRevlogs = CLONE(this.revlogByCard.get(card.id) ?? []);
+        const baseState = CLONE(card);
+        const outcome = nextStates(card, sched, priorRevlogs)[rating];
         let next = outcome.card;
         if (next.odid !== undefined) {
           next.odue = undefined;
@@ -1096,7 +1102,7 @@ export class Collection {
         }
         const early =
           card.state === CardState.Review && card.due > today && !!deck?.dyn;
-        this.addRevlog(
+        const revlog = this.addRevlog(
           {
             cardId,
             occurredAt: now,
@@ -1132,6 +1138,37 @@ export class Collection {
           }
         }
         this.burySiblings(card);
+        const finalCard = this.cards.get(card.id)!;
+        const homeDeck = this.decks.get(card.odid ?? card.deckId) ?? deck;
+        if (!homeDeck?.uid || revlog.deviceSequence === undefined) {
+          throw new Error('Review event is missing stable deck or device identity');
+        }
+        this.putEvent({
+          v: 1,
+          eventId,
+          kind: 'review',
+          cardUid: card.uid,
+          deckUid: homeDeck.uid,
+          deviceId: this.deviceId,
+          deviceSequence: revlog.deviceSequence,
+          occurredAt: now,
+          baseRev: card.rev,
+          baseState,
+          rating,
+          timeMs,
+          sched: {
+            now,
+            today,
+            rolloverHour: sched.rolloverHour,
+            conf: CLONE(sched.conf),
+            scheduler: sched.scheduler,
+            fuzz: sched.fuzz,
+            fuzzSeed: sched.fuzzSeed ?? card.uid,
+            revlogs: priorRevlogs,
+          },
+          result: { card: CLONE(finalCard), revlog: CLONE(revlog) },
+          delivery: 'pending',
+        });
       },
       { cardId, intentKey },
     );
@@ -1194,17 +1231,25 @@ export class Collection {
   private addRevlog(
     r: Omit<Revlog, 'id' | 'eventId' | 'deviceId' | 'deviceSequence' | 'v'>,
     eventId = newUuid(),
-  ) {
-    this.deviceSequence += 1;
-    this.queuePut('meta', 'deviceSequence', { key: 'deviceSequence', value: this.deviceSequence });
-    this.put('revlog', {
+    trackEvent = true,
+  ): Revlog {
+    let deviceSequence: number | undefined;
+    if (trackEvent) {
+      this.deviceSequence += 1;
+      deviceSequence = this.deviceSequence;
+      this.queuePut('meta', 'deviceSequence', { key: 'deviceSequence', value: this.deviceSequence });
+    }
+    const row: Revlog = {
       ...r,
       id: this.newId(),
       occurredAt: r.occurredAt ?? this.clock(),
       eventId,
       deviceId: this.deviceId,
-      deviceSequence: this.deviceSequence,
-    });
+      ...(deviceSequence === undefined ? {} : { deviceSequence }),
+      v: SCHEMA_VERSION,
+    };
+    this.put('revlog', row);
+    return row;
   }
 
   // ---------- card actions ----------
