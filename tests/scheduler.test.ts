@@ -290,6 +290,19 @@ describe('FSRS', () => {
     expect(state?.difficulty).toBeCloseTo(5.5, 4);
   });
 
+  it('uses replayed history when scheduling a migrated review card', () => {
+    const logs = [
+      reviewLog(NOW - 99 * 86_400_000, { ivl: 100 }),
+      reviewLog(NOW, { ivl: 1 }),
+    ];
+    const previous = memoryFromRevlog(logs, DEFAULT_W, 0.9, TODAY, ROLL)!;
+    const expected = nextMemoryState(DEFAULT_W, previous, 0, 3);
+    const card = reviewCard(100, 2.5, 0, { lastReview: NOW });
+    const actual = nextStates(card, ctx({ scheduler: 'fsrs' }), logs)[3].card;
+    expect(actual.stability).toBeCloseTo(expected.stability, 6);
+    expect(actual.difficulty).toBeCloseTo(expected.difficulty, 6);
+  });
+
   it('replays from the most recent learning sequence instead of older reviews', () => {
     const logs = [
       reviewLog(NOW - 30 * 86_400_000, { ivl: 30 }),
