@@ -60,6 +60,9 @@ describe('bulk transaction rollback', () => {
     expect(() =>
       col.bulk('Import', (api) => {
         failedNoteId = api.newId();
+        const existingType = col.notetypes.get(NT_BASIC)!;
+        const existingTypeRevision = existingType.rev;
+        api.putNotetype(existingType);
         api.putNote({
           ...kept,
           id: failedNoteId,
@@ -68,10 +71,12 @@ describe('bulk transaction rollback', () => {
           fields: ['partial', 'record'],
         });
         api.putCard(col.newCard(failedNoteId, DEFAULT_DECK_ID, 0, 1));
+        expect(existingTypeRevision).toBeDefined();
         throw new Error('simulated failure during bulk import');
       }),
     ).toThrow('simulated failure during bulk import');
 
+    expect(col.notetypes.get(NT_BASIC)?.rev).toBe(1);
     expect(col.notes.has(failedNoteId)).toBe(false);
     expect(col.cardsOfNote(failedNoteId)).toEqual([]);
     expect(col.cardsOfNote(kept.id)).toHaveLength(1);
