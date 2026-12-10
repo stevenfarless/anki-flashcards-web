@@ -40,24 +40,33 @@ if (!manifest.icons?.some((icon) => icon.sizes === '1024x1024')) {
   console.error('PWA manifest is missing the 1024px app icon.');
   process.exit(1);
 }
-if (!existsSync('dist/icon-1024.png') || !existsSync('dist/sw.js')) {
-  console.error('PWA build is missing the 1024px icon or service worker.');
-  process.exit(1);
-}
-for (const name of [
-  'apple-splash-750x1334.png',
-  'apple-splash-1080x2340.png',
-  'apple-splash-1170x2532.png',
-  'apple-splash-1179x2556.png',
-  'apple-splash-1206x2622.png',
-  'apple-splash-1284x2778.png',
-  'apple-splash-1290x2796.png',
-  'apple-splash-1320x2868.png',
-]) {
-  if (!existsSync(`dist/${name}`)) {
-    console.error(`PWA build is missing startup image ${name}.`);
+function assertPngSize(path, width, height) {
+  if (!existsSync(path)) {
+    console.error(`PWA build is missing ${path}.`);
     process.exit(1);
   }
+  const png = readFileSync(path);
+  if (png.readUInt32BE(16) !== width || png.readUInt32BE(20) !== height) {
+    console.error(`PWA asset ${path} has unexpected dimensions.`);
+    process.exit(1);
+  }
+}
+assertPngSize('dist/icon-1024.png', 1024, 1024);
+if (!existsSync('dist/sw.js')) {
+  console.error('PWA build is missing the service worker.');
+  process.exit(1);
+}
+for (const [width, height] of [
+  [750, 1334],
+  [1080, 2340],
+  [1170, 2532],
+  [1179, 2556],
+  [1206, 2622],
+  [1284, 2778],
+  [1290, 2796],
+  [1320, 2868],
+]) {
+  assertPngSize(`dist/apple-splash-${width}x${height}.png`, width, height);
 }
 const sw = readFileSync('dist/sw.js', 'utf8');
 if (!sw.includes('index.html')) {
