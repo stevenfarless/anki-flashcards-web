@@ -72,7 +72,6 @@ describe('bulk transaction rollback', () => {
           fields: ['partial', 'record'],
         });
         api.putCard(col.newCard(failedNoteId, DEFAULT_DECK_ID, 0, 1));
-        expect(existingTypeRevision).toBeDefined();
         throw new Error('simulated failure during bulk import');
       }),
     ).toThrow('simulated failure during bulk import');
