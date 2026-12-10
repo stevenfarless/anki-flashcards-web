@@ -1164,7 +1164,7 @@ export class Collection {
             scheduler: sched.scheduler,
             fuzz: sched.fuzz,
             fuzzSeed: sched.fuzzSeed ?? card.uid,
-            revlogs: priorRevlogs,
+            revlogs: sched.scheduler === 'fsrs' && (!card.stability || !card.difficulty) ? priorRevlogs : [],
           },
           result: { card: CLONE(finalCard), revlog: CLONE(revlog) },
           delivery: 'pending',
