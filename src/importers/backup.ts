@@ -77,6 +77,7 @@ export async function restoreBackup(
   limits: Partial<ImportLimits> = {},
 ): Promise<ImportResult> {
   const lim: ImportLimits = { ...IMPORT_LIMITS, ...limits };
+  if (b.version !== 1) throw new Error(`Unsupported backup version: ${String(b.version)}`);
   for (const [label, value] of [
     ['note types', b.notetypes],
     ['decks', b.decks],
@@ -132,14 +133,16 @@ export async function restoreBackup(
       log.add('media', item.name, 'skipped: this file type is not supported (images and audio only)');
       continue;
     }
-    const estimatedSize = Math.floor((item.base64.length * 3) / 4);
+    const encoded = item.base64.replace(/\\s/g, '');
+    const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0;
+    const estimatedSize = Math.floor((encoded.length * 3) / 4) - padding;
     if (estimatedSize > lim.maxMediaFileBytes) {
       log.add('media', item.name, `skipped: ${formatBytes(estimatedSize)} is over the ${formatBytes(lim.maxMediaFileBytes)} per-file media limit`);
       continue;
     }
     let size: number;
     try {
-      size = atob(item.base64).length;
+      size = atob(encoded).length;
     } catch {
       throw new Error(`Backup media "${item.name}" contains invalid base64 data; restore was stopped.`);
     }
@@ -152,7 +155,7 @@ export async function restoreBackup(
       continue;
     }
     totalMediaBytes += size;
-    mediaPlan.push({ name: item.name, mime, base64: item.base64 });
+    mediaPlan.push({ name: item.name, mime, base64: encoded });
   }
 
   // A replacement is built away from the live collection. Its records and
