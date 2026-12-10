@@ -22,7 +22,9 @@ describe('atomic JSON backup replacement', () => {
     backup.media = [{ name: 'broken.png', type: 'image/png', base64: 'not-base64' }];
 
     await expect(restoreBackup(live, backup, true)).rejects.toThrow('invalid base64 data');
+    await expect(restoreBackup(live, backup, false)).rejects.toThrow('invalid base64 data');
     expect(live.notes.has(existing.id)).toBe(true);
+    expect(live.notes.size).toBe(1);
 
     const reloaded = new Collection(persistence);
     await reloaded.load();
