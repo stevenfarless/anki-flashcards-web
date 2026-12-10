@@ -29,6 +29,7 @@ export async function makeBackup(col: Collection, opts: { deckIds?: Set<number>;
   const notes = [...col.notes.values()].filter((n) => noteIds.has(n.id));
   const ntIds = new Set(notes.map((n) => n.notetypeId));
   const cardIds = new Set(cards.map((c) => c.id));
+  const cardUids = new Set(cards.map((c) => c.uid));
   const decks = [...col.decks.values()].filter((d) => !deckIds || deckIds.has(d.id));
   const confIds = new Set(decks.map((d) => d.configId));
   const backup: Backup = {
@@ -42,6 +43,7 @@ export async function makeBackup(col: Collection, opts: { deckIds?: Set<number>;
     notes,
     cards,
     revlog: [...col.revlog.values()].filter((r) => cardIds.has(r.cardId)),
+    events: [...col.events.values()].filter((e) => cardUids.has(e.cardUid)),
     events: [...col.events.values()].filter((e) => cards.some((c) => c.uid === e.cardUid)),
   };
   if (opts.media !== false && col.mediaNames.size) {
@@ -96,6 +98,14 @@ export async function restoreBackup(
   }
   if (b.media !== undefined && !Array.isArray(b.media)) {
     throw new Error('This backup has an invalid media list; restore was stopped.');
+  }
+  if (b.events !== undefined && !Array.isArray(b.events)) {
+    throw new Error('This backup has an invalid review event list; restore was stopped.');
+  }
+  if ((b.events?.length ?? 0) > lim.maxRevlog) {
+    throw new ImportLimitError(
+      `This backup has ${b.events!.length.toLocaleString()} review events, over the ${lim.maxRevlog.toLocaleString()}-event limit.`,
+    );
   }
   if (b.events !== undefined && !Array.isArray(b.events)) {
     throw new Error('This backup has an invalid review event list; restore was stopped.');
@@ -181,6 +191,7 @@ export async function restoreBackup(
     for (const n of b.notes) api.putNote(n);
     for (const c of b.cards) api.putCard(c);
     for (const r of b.revlog) api.putRevlog(r);
+    for (const e of b.events ?? []) api.putEvent(e);
     for (const e of b.events ?? []) api.putEvent(e);
   });
   if (replace) target.saveSettings(b.settings);
