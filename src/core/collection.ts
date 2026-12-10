@@ -319,8 +319,9 @@ export class Collection {
   }
 
   private put<T extends { id: number }>(store: StoreName, value: T) {
-    this.stampIdentity(store, value);
+    // Record the prior row before stampIdentity can mutate a passed-in object.
     this.record(store, value.id);
+    this.stampIdentity(store, value);
     const map = this.mapFor(store) as Map<number, T>;
     const prev = map.get(value.id);
     map.set(value.id, value);
