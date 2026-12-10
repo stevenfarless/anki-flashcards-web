@@ -56,12 +56,13 @@ describe('bulk transaction rollback', () => {
     // This note is queued before the failing batch and must survive rollback.
     const kept = col.addNote(NT_BASIC, ['keep', 'this'], [], DEFAULT_DECK_ID);
     let failedNoteId = 0;
+    let existingTypeRevision = 0;
 
     expect(() =>
       col.bulk('Import', (api) => {
         failedNoteId = api.newId();
         const existingType = col.notetypes.get(NT_BASIC)!;
-        const existingTypeRevision = existingType.rev;
+        existingTypeRevision = existingType.rev;
         api.putNotetype(existingType);
         api.putNote({
           ...kept,
@@ -76,7 +77,7 @@ describe('bulk transaction rollback', () => {
       }),
     ).toThrow('simulated failure during bulk import');
 
-    expect(col.notetypes.get(NT_BASIC)?.rev).toBe(1);
+    expect(col.notetypes.get(NT_BASIC)?.rev).toBe(existingTypeRevision);
     expect(col.notes.has(failedNoteId)).toBe(false);
     expect(col.cardsOfNote(failedNoteId)).toEqual([]);
     expect(col.cardsOfNote(kept.id)).toHaveLength(1);
