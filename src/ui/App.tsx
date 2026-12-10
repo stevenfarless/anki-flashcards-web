@@ -109,8 +109,8 @@ export function App() {
       {storageStatus && !storageStatus.persisted && !storageDismissed && (
         <div class="storage-banner" role="alert">
           <span>
-            Storage is not persistent in this browser, so your cards could be deleted if you don't open the app for a while. Add the
-            app to your home screen for reliable offline storage.
+            This browser has not granted persistent storage, so it may evict local data under storage pressure. On iPhone, install
+            the Home Screen app before importing cards; Safari tabs and the installed app use separate storage. Export backups regularly.
           </span>
           <button aria-label="Dismiss" onClick={dismissStorage}>
             ✕
