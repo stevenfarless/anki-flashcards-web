@@ -39,11 +39,13 @@ describe('atomic JSON backup replacement', () => {
 
     const persistence = new FailingReplacePersistence();
     const live = new Collection(persistence);
+    live.clock = () => 1_700_000_000_000;
     await live.load();
     const existing = live.addNote(NT_BASIC, ['existing', 'keep'], [], DEFAULT_DECK_ID);
     await live.flush();
 
     const source = new Collection(new MemoryPersistence());
+    source.clock = () => 1_700_000_100_000;
     await source.load();
     source.addNote(NT_BASIC, ['replacement', 'data'], [], DEFAULT_DECK_ID);
     await source.flush();
@@ -60,11 +62,14 @@ describe('atomic JSON backup replacement', () => {
   it('replaces records and media together and survives reload', async () => {
     const persistence = new MemoryPersistence();
     const live = new Collection(persistence);
+    live.clock = () => 1_700_000_000_000;
     await live.load();
     const existing = live.addNote(NT_BASIC, ['old', 'collection'], [], DEFAULT_DECK_ID);
+    await live.putMedia('old.png', new Blob(['old image'], { type: 'image/png' }));
     await live.flush();
 
     const source = new Collection(new MemoryPersistence());
+    source.clock = () => 1_700_000_100_000;
     await source.load();
     const replacement = source.addNote(NT_BASIC, ['front', 'test.png'], [], DEFAULT_DECK_ID);
     await source.putMedia('test.png', new Blob(['image bytes'], { type: 'image/png' }));
@@ -76,6 +81,7 @@ describe('atomic JSON backup replacement', () => {
     expect(live.notes.has(existing.id)).toBe(false);
     expect(live.notes.has(replacement.id)).toBe(true);
     expect(live.mediaNames.has('test.png')).toBe(true);
+    expect(live.mediaNames.has('old.png')).toBe(false);
     expect(await (await live.getMedia('test.png'))?.text()).toBe('image bytes');
 
     const reloaded = new Collection(persistence);
