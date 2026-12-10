@@ -110,7 +110,8 @@ export function App() {
         <div class="storage-banner" role="alert">
           <span>
             This browser has not granted persistent storage, so it may evict local data under storage pressure. On iPhone, install
-            the Home Screen app before importing cards; Safari tabs and the installed app use separate storage. Export backups regularly.
+            the Home Screen app before importing cards; Safari tabs and the installed app use separate storage. Export backups regularly.{' '}
+            <a href="https://github.com/stevenfarless/flashcards/blob/main/docs/ios-storage.md" target="_blank" rel="noreferrer">iPhone storage guide</a>.
           </span>
           <button aria-label="Dismiss" onClick={dismissStorage}>
             ✕
