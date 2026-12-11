@@ -2038,6 +2038,28 @@ export class Collection {
    * nothing different from a delete performed at confirm time. Returns
    * false when nothing was pending for this deck.
    */
+  /**
+   * Deck uid by deck id for one pending-delete snapshot (#125), used by
+   * finalizeDeckDelete. The pending-delete lookup below reads the same
+   * snapshot directly with a find, since it needs one deck, not the map.
+   */
+  private deckUidById(pending: PendingDeckDelete): Map<number, string> {
+    return new Map(pending.decks.map((d) => [d.id, d.uid]));
+  }
+
+  /**
+   * Deck uid for a deck id that is gone from the live maps because its
+   * delete is pending (#141): the pending-delete snapshots hold the subtree
+   * decks pre-delete. Undefined when no pending delete covers the deck.
+   */
+  private pendingDeckUid(deckId: number): string | undefined {
+    for (const pending of this.pendingDeckDeletes.values()) {
+      const deck = pending.decks.find((d) => d.id === deckId);
+      if (deck) return deck.uid;
+    }
+    return undefined;
+  }
+
   finalizeDeckDelete(deckId: number): boolean {
     const pending = this.pendingDeckDeletes.get(deckId);
     if (!pending) return false;
@@ -2046,7 +2068,7 @@ export class Collection {
     this.pendingDeckDeleteTimers.delete(deckId);
     this.pendingDeckDeletes.delete(deckId);
     this.persistPendingDeckDeletes();
-    const deckUidById = new Map(pending.decks.map((d) => [d.id, d.uid]));
+    const deckUidById = this.deckUidById(pending);
     const deletedCards = pending.cards
       .filter((c) => pending.deletedCardIds.includes(c.id))
       .sort((a, b) => a.uid.localeCompare(b.uid));
@@ -2558,8 +2580,16 @@ export class Collection {
         }
         this.burySiblings(card);
         const finalCard = this.cards.get(card.id)!;
-        const homeDeck = this.decks.get(card.odid ?? card.deckId) ?? deck;
-        if (!homeDeck?.uid || revlog.deviceSequence === undefined) {
+        // The home deck may be gone from the live maps while its delete
+        // is pending (#141): resolve its uid from the snapshot so the
+        // review event is attributed to the home deck, not the filtered
+        // deck being studied. The study deck stays the last resort for a
+        // card whose home deck is missing for any other reason.
+        const homeDeckUid =
+          this.decks.get(card.odid ?? card.deckId)?.uid ??
+          this.pendingDeckUid(card.odid ?? card.deckId) ??
+          deck?.uid;
+        if (!homeDeckUid || revlog.deviceSequence === undefined) {
           throw new Error('Review event is missing stable deck or device identity');
         }
         this.putEvent({
@@ -2567,7 +2597,7 @@ export class Collection {
           eventId,
           kind: 'review',
           cardUid: card.uid,
-          deckUid: homeDeck.uid,
+          deckUid: homeDeckUid,
           deviceId: this.deviceId,
           deviceSequence: revlog.deviceSequence,
           lamport: this.tickLamport(),
@@ -2694,10 +2724,17 @@ export class Collection {
     revlog?: Revlog,
     // Deck uid for the event. Defaults to the card's home deck in the live
     // maps; deck-delete finalization (#125) passes it from the snapshot
-    // instead, because the deck record is already gone by then.
+    // instead, because the deck record is already gone by then. While a
+    // home-deck delete is pending (#141) the deck is gone from the live
+    // maps too, so fall back to the pending-delete snapshot. Resolving
+    // here, in the single funnel for all manual events, fixes every
+    // caller at once: delete, bury, patch/edit, forget, set due date,
+    // reschedule, day-rollover unbury, and undo compensation.
     deckUid?: string,
   ) {
-    const homeDeckUid = deckUid ?? this.decks.get(resultCard.odid ?? resultCard.deckId)?.uid;
+    const homeDeckId = resultCard.odid ?? resultCard.deckId;
+    const homeDeckUid =
+      deckUid ?? this.decks.get(homeDeckId)?.uid ?? this.pendingDeckUid(homeDeckId);
     if (!homeDeckUid) throw new Error('Manual event is missing stable deck identity');
     const eventId = revlog?.eventId ?? newUuid();
     let deviceSequence = revlog?.deviceSequence;
