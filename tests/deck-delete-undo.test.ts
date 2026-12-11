@@ -595,3 +595,71 @@ describe('deck delete undo', () => {
     expect(deleteBlock.slice(0, 600)).not.toContain('col.undo()');
   });
 });
+
+describe('manual actions on a claimed card during a pending home-deck delete (#141)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('deleting a claimed card during the window records a delete event with the home deck uid', async () => {
+    const { col, words, cram } = await makeOutsideFiltered();
+    const wordsUid = col.decks.get(words.id)!.uid;
+    const claimed = [...col.cards.values()].filter((c) => c.deckId === cram.id);
+    expect(claimed).toHaveLength(2);
+
+    expect(col.beginDeckDelete(words.id)).toBe(true);
+    // recordManualEvent used to throw here: the home deck is gone from the
+    // live maps, so the delete event had no stable deck identity.
+    expect(() => col.deleteCardsAndOrphanNotes([claimed[0].id])).not.toThrow();
+    expect(col.cards.has(claimed[0].id)).toBe(false);
+    const events = deleteEvents(col);
+    expect(events).toHaveLength(1);
+    expect(events[0].deckUid).toBe(wordsUid);
+    expect(events[0].cardUid).toBe(claimed[0].uid);
+
+    // The pending delete still resolves the surviving claimed card.
+    expect(col.finalizeDeckDelete(words.id)).toBe(true);
+    expect(col.cards.size).toBe(0);
+    expect(deleteEvents(col)).toHaveLength(3);
+    expect(deleteEvents(col).every((e) => e.deckUid === wordsUid)).toBe(true);
+  });
+
+  it('burying a claimed card during the window records a patch event with the home deck uid', async () => {
+    const { col, words, cram } = await makeOutsideFiltered();
+    const wordsUid = col.decks.get(words.id)!.uid;
+    const claimed = [...col.cards.values()].filter((c) => c.deckId === cram.id);
+    expect(col.beginDeckDelete(words.id)).toBe(true);
+    expect(() => col.bury([claimed[0].id])).not.toThrow();
+    const card = col.cards.get(claimed[0].id)!;
+    expect(card.buried).toBe(2);
+    const patches = [...col.events.values()].filter(
+      (e) => e.manual?.action === 'patch' && e.cardUid === claimed[0].uid,
+    );
+    expect(patches).toHaveLength(1);
+    expect(patches[0].deckUid).toBe(wordsUid);
+    // Cancel restores the deck; the buried card stays buried in the filtered deck.
+    expect(col.cancelDeckDelete(words.id)).toBe(true);
+    expect(col.cards.get(claimed[0].id)?.buried).toBe(2);
+    expect(col.cards.get(claimed[0].id)?.deckId).toBe(cram.id);
+  });
+
+  it('grading a claimed card during the window attributes the review event to the home deck', async () => {
+    const { col, words, cram } = await makeOutsideFiltered();
+    const wordsUid = col.decks.get(words.id)!.uid;
+    const cramUid = col.decks.get(cram.id)!.uid;
+    expect(col.beginDeckDelete(words.id)).toBe(true);
+    const session = col.startSession(cram.id);
+    const next = col.nextCard(session);
+    if (next.kind !== 'card') throw new Error('expected a card');
+    await col.answer(next.card.id, 3, 1000, session);
+    const review = [...col.events.values()].find(
+      (e) => e.kind === 'review' && e.cardUid === next.card.uid,
+    );
+    expect(review).toBeDefined();
+    expect(review!.deckUid).toBe(wordsUid);
+    expect(review!.deckUid).not.toBe(cramUid);
+  });
+});
