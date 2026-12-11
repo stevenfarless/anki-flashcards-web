@@ -1891,6 +1891,17 @@ export class Collection {
           // Cards still in the deck after emptyFiltered are the ones this
           // delete destroys; a filtered deck's cards returned home instead.
           for (const c of [...this.cards.values()].filter((c) => c.deckId === d.id)) {
+            // A card claimed by this deck whose home deck has its own
+            // pending delete belongs to that delete, not this one (#135
+            // review): the owning delete resolves it at finalize (deleted
+            // with the deck) or cancel (restored home / to this deck).
+            // Sweeping it here would remove it from the live maps while
+            // the owning delete's finalize looks it up by a deck uid this
+            // pending does not hold, so the card would vanish with no
+            // delete event and no journal removal. Deleting a filtered
+            // deck never deletes cards, so leaving it claimed is the
+            // correct no-op for this delete.
+            if (c.odid !== undefined && this.pendingDeckDeletes.has(c.odid)) continue;
             deletedCardIds.push(c.id);
             this.remove('cards', c.id, { journal: false });
           }
@@ -1936,7 +1947,15 @@ export class Collection {
       'Restore deck',
       () => {
         for (const deck of pending.decks) this.restoreRecord('decks', deck);
-        for (const card of pending.cards) this.restoreRecord('cards', card);
+        // A card this delete never removed that is missing live was deleted
+        // outright during the window (or by another delete that finalized
+        // first — #135 review: overlapping deletes, finalize-home then
+        // cancel-filtered). Deletion is final; restoring it would
+        // resurrect a card that already has a delete event.
+        for (const card of pending.cards) {
+          if (!this.cards.has(card.id) && this.hasManualDeleteEvent(card.uid)) continue;
+          this.restoreRecord('cards', card);
+        }
         // Claimed cards (#135) stayed live during the window, so unlike
         // the subtree cards they may have been acted on: re-homed, emptied
         // out of their filtered deck, or deleted outright.
@@ -1966,8 +1985,11 @@ export class Collection {
         // A note that still exists live was never removed: a surviving
         // card references it. It needs no restoring, and restoring it
         // would clobber an edit made through that card during the window.
+        // A note with no live card left referencing it was orphaned by a
+        // delete that finalized first; restoring it would bring back a
+        // note with no cards.
         for (const note of pending.notes) {
-          if (!this.notes.has(note.id)) this.restoreRecord('notes', note);
+          if (!this.notes.has(note.id) && this.cardsByNote.get(note.id)?.length) this.restoreRecord('notes', note);
         }
       },
       { undoable: false },
@@ -1980,6 +2002,14 @@ export class Collection {
     if (!live || JSON.stringify(live) !== JSON.stringify(snapshot)) {
       this.put(store, CLONE(snapshot));
     }
+  }
+
+  /** True when a manual 'delete' event already exists for this card uid: the card was deleted outright (or by another finalized deck delete) and a cancel must not resurrect it. */
+  private hasManualDeleteEvent(cardUid: string): boolean {
+    for (const event of this.events.values()) {
+      if (event.cardUid === cardUid && event.manual?.action === 'delete') return true;
+    }
+    return false;
   }
 
   private persistPendingDeckDeletes() {
