@@ -35,6 +35,7 @@ import {
   trueRetention,
 } from '../core/stats';
 import { CardState } from '../core/types';
+import { compensatedEventIds } from '../core/replay';
 import { Icon, NavBar } from './components';
 import { col, useCol } from './state';
 
@@ -448,6 +449,11 @@ export function Stats() {
     const cards = scopeCards(col.cards.values(), ids);
     const cardIds = ids ? new Set(cards.map((c) => c.id)) : null;
     const log = scopeRevlog(col.revlog.values(), cardIds);
+    // Reviews undone by a patch compensation stay in the append-only log,
+    // so the same compensated set PR #104 uses for the deck counters is
+    // passed to todayStats: the Today panel must agree with the counters.
+    // Only the answer counts are excluded; the time spent still counts.
+    const compensated = compensatedEventIds([...col.events.values()]);
     const retr: number[] = [];
     for (const c of cards) {
       if (c.state === CardState.New) continue;
@@ -464,7 +470,7 @@ export function Stats() {
       difficulty: difficultyHistogram(cards),
       stability: stabilityHistogram(cards),
       retrievability: retrievabilityHistogram(retr),
-      today: todayStats(log, today, roll),
+      today: todayStats(log, today, roll, compensated),
       retention: trueRetention(log, today, roll),
       heat: heatmap(log, today, roll, 365),
     };
@@ -571,7 +577,10 @@ export function Stats() {
         {/* 1. Today */}
         <Card title="Today">
           {t.answers === 0 ? (
-            <p class="muted" style="margin:0">No cards studied today.</p>
+            <p class="muted" style="margin:0">
+              No cards studied today.
+              {t.timeMs > 0 ? ` ${formatDuration(t.timeMs)} spent on answers that were undone.` : ''}
+            </p>
           ) : (
             <>
               <div class="stat-grid">

@@ -6,6 +6,9 @@ export const MATURE_IVL = 21;
 
 const DAY_MS = 86_400_000;
 
+/** Shared empty set for callers that pass no compensated event IDs. */
+const EMPTY_SET: ReadonlySet<string> = new Set<string>();
+
 // ---------- scope ----------
 
 /** The deck a card belongs to for statistics: its home deck while in a filtered deck. */
@@ -74,7 +77,30 @@ export interface TodayStats {
   matureCorrect?: number;
 }
 
-export function todayStats(revlog: Revlog[], today: number, rolloverHour: number): TodayStats {
+/**
+ * Today's answers, counts, and study time from the revlog.
+ *
+ * `compensated` holds the event IDs of reviews undone by a patch
+ * compensation (see compensatedEventIds() in replay.ts, the same set PR
+ * #104 uses for the deck counters). An undone review's revlog row stays in
+ * the append-only log, but the answer no longer stands, so it is excluded
+ * from every answer-derived field (cards, answers, again, correct, the
+ * learn/review/relearn/filtered split, mature counts) and the Today panel
+ * agrees with the deck counters. Its time is still counted in timeMs: the
+ * minutes were genuinely spent studying, and time has no counterpart in
+ * the deck counters to disagree with. secsPerCard therefore divides all
+ * of today's study time, undone reviews included, by the cards that
+ * still stand as studied.
+ *
+ * Rows with no eventId in the set (including legacy `legacy-<id>` rows)
+ * count normally; callers that pass no set get the old behaviour.
+ */
+export function todayStats(
+  revlog: Revlog[],
+  today: number,
+  rolloverHour: number,
+  compensated: ReadonlySet<string> = EMPTY_SET,
+): TodayStats {
   const seen = new Set<number>();
   const s: TodayStats = {
     cards: 0,
@@ -91,9 +117,12 @@ export function todayStats(revlog: Revlog[], today: number, rolloverHour: number
   let matureOk = 0;
   for (const r of revlog) {
     if (!isAnswer(r) || dayOf(r.id, rolloverHour) !== today) continue;
+    // Time was genuinely spent even on an answer later undone; the answer
+    // itself no longer stands, so only the time survives into the totals.
+    s.timeMs += r.time;
+    if (compensated.has(r.eventId)) continue;
     seen.add(r.cardId);
     s.answers++;
-    s.timeMs += r.time;
     if (r.ease === 1) s.again++;
     if (r.type === 0) s.learn++;
     else if (r.type === 1) s.review++;
