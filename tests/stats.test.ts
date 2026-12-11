@@ -175,6 +175,48 @@ describe('todayStats', () => {
     expect(s.correct).toBeUndefined();
     expect(s.matureCorrect).toBeUndefined();
   });
+
+  it('excludes undone reviews from answer counts but keeps their time', () => {
+    const log = [
+      rev(0, { cardId: 1, ease: 1, type: 1, lastIvl: 30, time: 2000 }), // undone
+      rev(0, { cardId: 2, ease: 3, type: 1, lastIvl: 30, time: 6000 }),
+      rev(0, { cardId: 3, ease: 4, type: 0, time: 8000 }),
+    ];
+    const s = todayStats(log, TODAY, ROLL, new Set([log[0].eventId]));
+    expect(s.cards).toBe(2);
+    expect(s.answers).toBe(2);
+    // The undone review's 2s were genuinely spent studying, so they stay
+    // in the time total even though the answer no longer stands.
+    expect(s.timeMs).toBe(16000);
+    expect(s.secsPerCard).toBeCloseTo(8);
+    expect(s.again).toBe(0);
+    expect(s.correct).toBeCloseTo(1);
+    expect([s.learn, s.review, s.relearn, s.filtered]).toEqual([1, 1, 0, 0]);
+    expect(s.matureAnswers).toBe(1);
+    expect(s.matureCorrect).toBeCloseTo(1);
+  });
+
+  it('reads zero answers when every review today was undone, time kept', () => {
+    const log = [rev(0, { cardId: 1, ease: 3, type: 1, lastIvl: 30, time: 5000 })];
+    const s = todayStats(log, TODAY, ROLL, new Set([log[0].eventId]));
+    expect(s.cards).toBe(0);
+    expect(s.answers).toBe(0);
+    expect(s.timeMs).toBe(5000);
+    expect(s.correct).toBeUndefined();
+    expect(s.matureCorrect).toBeUndefined();
+  });
+
+  it('counts a re-answer after undo once, with both attempts in the time', () => {
+    const log = [
+      rev(0, { cardId: 1, ease: 3, type: 1, lastIvl: 5, time: 5000 }), // undone
+      rev(0, { cardId: 1, ease: 4, type: 1, lastIvl: 5, time: 7000 }), // standing re-answer
+    ];
+    const s = todayStats(log, TODAY, ROLL, new Set([log[0].eventId]));
+    expect(s.cards).toBe(1);
+    expect(s.answers).toBe(1);
+    expect(s.timeMs).toBe(12000);
+    expect(s.review).toBe(1);
+  });
 });
 
 describe('cardCounts', () => {
