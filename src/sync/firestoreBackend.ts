@@ -152,8 +152,18 @@ export class RealFirestoreBackend implements FirestoreBackend {
   async writeEvents(docs: { id: string; data: Record<string, unknown> }[]): Promise<void> {
     const { writeBatch, doc, serverTimestamp } = await import('firebase/firestore');
     const batch = writeBatch(this.db);
-    for (const { id, data } of docs) {
-      batch.set(doc(this.db, this.docPath('events', id)), { ...data, receivedAt: serverTimestamp() });
+    try {
+      for (const { id, data } of docs) {
+        batch.set(doc(this.db, this.docPath('events', id)), { ...data, receivedAt: serverTimestamp() });
+      }
+    } catch (error) {
+      // The SDK validates document data synchronously in set(): an
+      // unsupported value (e.g. `undefined`) throws here, before anything
+      // is sent. Nothing was written, and the payload can never succeed
+      // as-is — surface it as non-retryable and definitely-not-written so
+      // the engine can isolate the bad event instead of retrying the
+      // whole batch forever (#149).
+      throw toTransportError(error, false);
     }
     try {
       await batch.commit();
@@ -214,8 +224,14 @@ export class RealFirestoreBackend implements FirestoreBackend {
   ): Promise<void> {
     const { writeBatch, doc, serverTimestamp } = await import('firebase/firestore');
     const batch = writeBatch(this.db);
-    for (const { id, data } of docs) {
-      batch.set(doc(this.db, this.docPath(collection, id)), { ...data, receivedAt: serverTimestamp() });
+    try {
+      for (const { id, data } of docs) {
+        batch.set(doc(this.db, this.docPath(collection, id)), { ...data, receivedAt: serverTimestamp() });
+      }
+    } catch (error) {
+      // As in writeEvents (#149): set() validates synchronously, so an
+      // unsupported value throws before anything is sent.
+      throw toTransportError(error, false);
     }
     try {
       await batch.commit();

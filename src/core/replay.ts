@@ -73,21 +73,25 @@ function manualResult(card: Card, event: ReviewEvent): Card {
   const manual = event.manual;
   if (!manual) throw new Error(`Manual event ${event.eventId} has no operation.`);
   switch (manual.action) {
-    case 'forget':
-      return {
+    case 'forget': {
+      const next = {
         ...card,
         state: CardState.New,
         due: manual.newPosition,
         ivl: 0,
         ease: 0,
         step: 0,
-        stability: undefined,
-        difficulty: undefined,
-        lastReview: undefined,
         reps: manual.resetCounts ? 0 : card.reps,
         lapses: manual.resetCounts ? 0 : card.lapses,
         mod: event.occurredAt,
       };
+      // As in Collection.forget: the keys must be absent, not
+      // present-with-undefined (#149).
+      delete next.stability;
+      delete next.difficulty;
+      delete next.lastReview;
+      return next;
+    }
     case 'setDueDate':
       return {
         ...card,
