@@ -1,9 +1,9 @@
 # Flashcards
 
-A free, open-source spaced repetition app that runs entirely in the browser.
-It reads your Anki decks, schedules reviews with FSRS, and looks and feels
-like a modern app on your phone and your desktop. No account needed to start,
-no subscription, no ads.
+A free, open-source spaced repetition app. It installs as a PWA on an
+iPhone and runs in the browser on desktop. It reads your Anki decks and
+schedules reviews with FSRS. Your cards are stored on the device; signing
+in is optional and syncs them between devices. No subscription, no ads.
 
 Live at **https://stevenfarless.github.io/flashcards/**.
 
@@ -35,14 +35,13 @@ This app keeps the parts that make Anki great and rebuilds the rest. Your
 `.apkg` files import as-is, with your scheduling state, review history, and
 media. Reviews run on FSRS-6, the same algorithm Anki uses by default, and
 SM-2 is there if you prefer the older one. Your cards live on your device in
-IndexedDB, and you can export a full backup any time. Nothing about your
-collection leaves your device unless you set up sync yourself.
+IndexedDB, and you can export a full backup any time. If you sign in, your
+decks and review history also sync through Firestore so a second device sees
+the same collection. Images and audio stay on the device that imported them.
 
-Around that core, the app is built to feel like it belongs on the device
-you're holding. Large titles and grouped lists on the phone, a real sidebar
-and deck grid on desktop, a study card you flip and swipe to grade, a custom
-Listen button for audio instead of a stock player, and a settings screen that
-stays out of your way. Dark mode follows your system.
+The interface follows the device. Large titles and grouped lists on the
+phone, a sidebar and deck grid on desktop, a study card you flip and swipe
+to grade, and a Listen button for audio. Dark mode follows your system.
 
 ## Simple by default, advanced when you want it
 
@@ -106,6 +105,8 @@ links starter decks if you're starting from scratch, including a free
 - Note type editor: rename and add fields, edit templates and CSS, add card types, clone.
 
 **Decks**
+- Deleting a deck shows an Undo button for a few seconds. Nothing is
+  removed for good until that window closes.
 - Option presets shared between decks: clone, rename, remove, apply to subdecks.
 - Study a parent deck as one shuffled pool. In the parent's options, set "New card gather order"
   to "Random cards" and "Review sort order" to "Random (across subdecks)". New cards and
@@ -135,11 +136,12 @@ See [iOS Safari storage and backup guidance](docs/ios-storage.md) for the instal
 
 ## Sync
 
-Device sync over Firestore is live. The app has a Firebase project
-(`flashcards-ab977`); signed-in accounts sync review events and collection
-data between devices. Sync covers text and data only: images and audio stay
-on the device that imported them. Each account keeps a separate collection
-on the device. See docs/firebase-sync.md for the current state and
+Device sync over Firestore is live. Sign in with email and password or with
+Google, and review events and collection data sync between devices through
+the app's Firebase project (`flashcards-ab977`). Sync covers text and data
+only: images and audio stay on the device that imported them. Each account
+keeps a separate collection on the device, and using the app signed out
+keeps everything local. See docs/firebase-sync.md for the current state and
 docs/firebase-auth.md for sign-in.
 
 ## Import and export
@@ -154,8 +156,12 @@ docs/firebase-auth.md for sign-in.
 
 Re-importing a file updates notes that have the same GUID instead of duplicating them.
 
-The app exports a full backup (JSON, including review history and media), a per-deck backup,
-and notes as tab-separated text that Anki can import.
+The app exports a deck as `.apkg` and the full collection as `.colpkg`, both
+with scheduling, review history and media. The exported packages pass
+automated format checks in CI; a manual import pass in Anki Desktop is still
+pending (see docs/export-round-trip.md). It also exports a full backup
+(JSON, including review history and media), a per-deck backup, and notes as
+tab-separated text that Anki can import.
 
 ## Development
 
@@ -168,14 +174,15 @@ npm run build      # outputs dist/ and fails if any deck data file ended up in i
 ```
 
 The stack is Vite, Preact and TypeScript. The other dependencies are sql.js (reading SQLite in
-the browser), fflate and fzstd (unpacking Anki packages), idb and DOMPurify. ts-fsrs is a dev
-dependency, used only to cross-check the FSRS implementation. See THIRD_PARTY_NOTICES.md for
-upstream attribution and license information.
+the browser), fflate and fzstd (unpacking Anki packages), idb, DOMPurify and the Firebase SDK
+(Auth and Firestore). ts-fsrs is a dev dependency, used only to cross-check the FSRS
+implementation. See THIRD_PARTY_NOTICES.md for upstream attribution and license information.
 
 ```
 src/core/       data model, FSRS + SM-2 scheduler, search parser, collection store, stats, optimizer
 src/importers/  apkg/colpkg, card store .db, CSV, JSON backup
-src/sync/       sync protocol and client
+src/exporters/  apkg/colpkg export
+src/sync/       Firestore sync transport, plus the upstream worker client
 worker/         Cloudflare Worker from upstream (not deployed by this fork; slated for removal)
 src/ui/         screens (Preact)
 tests/          unit tests
@@ -185,21 +192,22 @@ tests/          unit tests
 
 This fork deploys to GitHub Pages. Two workflows run on every push to `main`:
 
-- `CI` (`.github/workflows/ci.yml`): install, typecheck, tests, production build.
+- `CI` (`.github/workflows/ci.yml`): install, production dependency audit, license check,
+  typecheck, tests, production build, and the Firestore security-rules tests against an
+  emulator.
 - `Deploy to GitHub Pages` (`.github/workflows/pages.yml`): builds and publishes `dist/`.
 
 To deploy your own copy, fork the repo, enable GitHub Pages with the source set to GitHub
 Actions, and push to `main`. The Vite `base` is set to `/flashcards/` for this repository's project
 Pages; adjust it if you deploy under a different path.
 
-The app runs local-only from static hosting: when no backend serves the app, the `/api` calls
-fail gracefully, and study, import, and review history work entirely from IndexedDB. Sync
-between devices is live for signed-in accounts; see Sync above. Firebase Auth sign-in is
-available (docs/firebase-auth.md).
+Signed out, the app runs entirely from IndexedDB: study, import, and review history all work
+from static hosting with no backend. Sync between devices is live for signed-in accounts; see
+Sync above.
 
 The `worker/` directory still holds the upstream Cloudflare Worker (Access JWT check, D1
-content API, UserState Durable Object). This fork does not deploy it, and it is slated for
-removal once Firebase sync lands.
+content API, UserState Durable Object). This fork does not deploy it. It is slated for removal
+now that Firebase sync is live.
 
 ## Project planning
 
