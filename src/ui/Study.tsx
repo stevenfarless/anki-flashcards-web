@@ -649,24 +649,27 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
   return (
     <div class="study">
       <div class="study-top">
-        <button class="study-done" onClick={() => navigate('', true)}>
-          Done
-        </button>
-        {col.settings.showRemaining || tourStep !== null ? countEl : <div class="study-counts" />}
-        <div class="study-actions" data-tour="headerActions">
-          <button
-            class="study-icon-btn"
-            onClick={undo}
-            disabled={!col.undoLabel}
-            aria-label="Undo last grade"
-            title="Undo (u)"
-          >
-            <Icon name="undo" />
+        <div class="study-top-row">
+          <button class="study-done" onClick={() => navigate('', true)}>
+            <Icon name="back" />
+            Done
           </button>
-          <button class="study-icon-btn" onClick={menu} aria-label="More actions">
-            <Icon name="more" />
-          </button>
+          <div class="study-actions" data-tour="headerActions">
+            <button
+              class="study-icon-btn"
+              onClick={undo}
+              disabled={!col.undoLabel}
+              aria-label="Undo last grade"
+              title="Undo (u)"
+            >
+              <Icon name="undo" />
+            </button>
+            <button class="study-icon-btn" onClick={menu} aria-label="More actions">
+              <Icon name="more" />
+            </button>
+          </div>
         </div>
+        {col.settings.showRemaining || tourStep !== null ? countEl : null}
       </div>
       <div class="study-progress" aria-hidden="true">
         <i style={{ width: `${progress}%` }} />

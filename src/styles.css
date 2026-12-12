@@ -371,15 +371,24 @@ label.field > span { display: block; font-size: 13px; color: var(--fg-muted); ma
   background: var(--bg); padding: 14px 20px 30px;
   animation: study-in .45s cubic-bezier(.32,.72,0,1);
 }
-.study-top { display: flex; align-items: center; gap: 6px; min-height: 46px; flex: none; }
-.study-done {
-  color: var(--accent); font-size: 16.5px; font-weight: 600; min-height: 44px; padding: 0 2px;
-  flex: none; background: none; border: 0; cursor: pointer;
+.study-top { display: flex; flex-direction: column; flex: none; }
+.study-top-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 46px;
 }
-.study-counts { flex: 1; display: flex; justify-content: center; gap: 6px; min-width: 0; }
+.study-done {
+  color: var(--accent); font-size: 16.5px; font-weight: 600; min-height: 44px; padding: 0 6px 0 2px;
+  flex: none; background: none; border: 0; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 2px;
+}
+.study-done svg { width: 20px; height: 20px; flex: none; }
+.study-counts {
+  display: flex; justify-content: center; flex-wrap: wrap; gap: 6px;
+  margin-top: 8px; min-width: 0;
+}
 .count-pill {
   font-size: 11.5px; font-weight: 700; border-radius: 999px; padding: 5px 8px; white-space: nowrap; flex: none;
-  display: inline-flex; align-items: center; gap: 5px;
+  display: inline-flex; align-items: center; gap: 5px; user-select: none; cursor: default;
 }
 .count-pill i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
 .count-pill.new { color: var(--blue); background: var(--blue-tint); }
@@ -388,13 +397,15 @@ label.field > span { display: block; font-size: 13px; color: var(--fg-muted); ma
 .count-pill.learning i { background: var(--orange); }
 .count-pill.review { color: var(--green); background: var(--green-tint); }
 .count-pill.review i { background: var(--green); }
-.study-actions { display: flex; gap: 2px; flex: none; }
+.study-actions { display: flex; gap: 10px; flex: none; }
 .study-icon-btn {
-  width: 38px; height: 44px; flex: none; border-radius: 50%; display: grid; place-content: center;
-  color: var(--label2); background: none; border: 0; cursor: pointer;
+  width: 38px; height: 38px; flex: none; border-radius: 50%; display: grid; place-content: center;
+  color: var(--label); background: var(--field); border: 0; cursor: pointer;
+  transition: background .2s, transform .15s;
   -webkit-tap-highlight-color: transparent;
 }
-.study-icon-btn svg { width: 23px; height: 23px; }
+.study-icon-btn:hover:not(:disabled) { background: var(--fill); }
+.study-icon-btn svg { width: 20px; height: 20px; }
 .study-icon-btn:disabled { opacity: .32; }
 .study-icon-btn:active { transform: scale(.97); }
 .study-progress { height: 5px; border-radius: 3px; background: var(--field); overflow: hidden; margin: 10px 2px 0; flex: none; }
