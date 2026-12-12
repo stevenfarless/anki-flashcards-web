@@ -283,6 +283,21 @@ describe('goal ring and deck progress (real data)', () => {
     expect(studiedToday()).toBe(1);
   });
 
+  it('an undone review no longer counts as studied today', async () => {
+    const deck = seedDeck('Spanish', 3);
+    const s = col.startSession(deck.id);
+    const n = col.nextCard(s);
+    if (n.kind !== 'card') throw new Error('expected a card');
+    await col.answer(n.card.id, 3, 1000, s);
+    expect(studiedToday()).toBe(1);
+    expect(deckProgress(deck.id, 2)).toBe(33);
+    col.undo();
+    // The answer no longer stands, so the Decks screen agrees with the
+    // Stats Today panel and the deck counters.
+    expect(studiedToday()).toBe(0);
+    expect(deckProgress(deck.id, 3)).toBe(0);
+  });
+
   it('deckProgress is the deck’s share of today’s due already studied', async () => {
     const deck = seedDeck('Spanish', 3);
     expect(deckProgress(deck.id, 3)).toBe(0);
