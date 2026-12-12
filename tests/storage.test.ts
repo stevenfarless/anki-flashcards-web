@@ -115,3 +115,43 @@ describe('flushErrorMessage', () => {
     expect(flushErrorMessage(new Error('disk I/O error'))).toContain('could not be saved');
   });
 });
+
+describe('IdbPersistence connection recovery (#152)', () => {
+  it('reopens and retries a write when the browser closed the connection underneath it', async () => {
+    const name = `flashcards-recovery-${Date.now()}-${Math.random()}`;
+    const persistence = new IdbPersistence(name);
+    const puts = new Map<StoreName, Map<IDBValidKey, unknown>>();
+    puts.set('cards', new Map([[1, { id: 1, uid: 'before' }]]));
+    await persistence.write(puts, new Map());
+
+    // Simulate the browser force-closing the connection (version change in
+    // another tab, WebKit suspension, storage pressure): the raw database
+    // closes without IdbPersistence.close() being called, so the cached
+    // connection is dead but the persistence was never disposed.
+    const raw = await (persistence as unknown as { db: Promise<{ close(): void }> }).db;
+    raw.close();
+
+    const next = new Map<StoreName, Map<IDBValidKey, unknown>>();
+    next.set('cards', new Map([[2, { id: 2, uid: 'after' }]]));
+    await persistence.write(next, new Map());
+    const all = await persistence.loadAll();
+    expect(all.cards).toEqual([
+      { id: 1, uid: 'before' },
+      { id: 2, uid: 'after' },
+    ]);
+    await persistence.close();
+  });
+
+  it('does not reopen after an explicit close (account teardown)', async () => {
+    const name = `flashcards-closed-${Date.now()}-${Math.random()}`;
+    const persistence = new IdbPersistence(name);
+    await persistence.loadAll();
+    await persistence.close();
+    const puts = new Map<StoreName, Map<IDBValidKey, unknown>>();
+    puts.set('cards', new Map([[1, { id: 1, uid: 'must-not-land' }]]));
+    await expect(persistence.write(puts, new Map())).rejects.toThrow();
+    const check = new IdbPersistence(name);
+    expect((await check.loadAll()).cards).toEqual([]);
+    await check.close();
+  });
+});
