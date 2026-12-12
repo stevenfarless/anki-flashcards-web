@@ -630,6 +630,157 @@ describe('daily counter reconciliation (SYNC_TEST_PLAN §3.2/§3.3)', () => {
     expect(deckB.today?.revDone ?? 0).toBe(0);
     expect(colB.cards.get(card.id)!.state).toBe(CardState.New);
   });
+
+  it('duplicate delivery and repeated replay do not double-count', async () => {
+    const { col: colA, deck, card: base, persistence: pA } = await makeCollection();
+    const child = colA.getOrCreateDeck('Sync::Child');
+    const note = colA.addNote(NT_BASIC, ['fresh', 'back'], [], child.id);
+    const newCard = colA.cardsOfNote(note.id)[0];
+    await colA.flush();
+    const colB = (await loadDevice(cloneBaseRows(pA))).col;
+
+    await colA.answer(base.id, 3, 900);
+    await colA.answer(newCard.id, 3, 900);
+    const events = [...colA.events.values()].filter((e) => e.kind === 'review');
+    expect(events).toHaveLength(2);
+
+    expect(await colB.applyReviewEvents(events)).toBe(2);
+    const counters = () => {
+      const parent = [...colB.decks.values()].find((d) => d.uid === deck.uid)!;
+      const childB = [...colB.decks.values()].find((d) => d.uid === child.uid)!;
+      return {
+        parentNew: parent.today?.newDone ?? 0,
+        parentRev: parent.today?.revDone ?? 0,
+        childNew: childB.today?.newDone ?? 0,
+        childRev: childB.today?.revDone ?? 0,
+      };
+    };
+    // The parent counts its own review plus the child's new card.
+    expect(counters()).toEqual({ parentNew: 1, parentRev: 1, childNew: 1, childRev: 0 });
+
+    // Re-delivering the whole batch adds nothing and counts nothing again.
+    expect(await colB.applyReviewEvents(events)).toBe(0);
+    expect(counters()).toEqual({ parentNew: 1, parentRev: 1, childNew: 1, childRev: 0 });
+
+    // Replaying the stored log repeatedly is likewise idempotent.
+    await colB.replayStoredEvents();
+    await colB.replayStoredEvents();
+    expect(counters()).toEqual({ parentNew: 1, parentRev: 1, childNew: 1, childRev: 0 });
+  });
+
+  it('counters track a partial batch and converge when the missing event arrives late', async () => {
+    const { col: colA, deck, card: base, persistence: pA } = await makeCollection();
+    await colA.answer(base.id, 3, 900);
+    await colA.answer(base.id, 3, 900);
+    await colA.answer(base.id, 3, 900);
+    const events = [...colA.events.values()]
+      .filter((e) => e.kind === 'review')
+      .sort((a, b) => a.deviceSequence - b.deviceSequence);
+    expect(events.map((e) => e.deviceSequence)).toEqual([1, 2, 3]);
+    expect(colA.decks.get(deck.id)!.today?.revDone).toBe(3);
+
+    const colB = (await loadDevice(cloneBaseRows(pA))).col;
+    const revDoneB = () =>
+      [...colB.decks.values()].find((d) => d.uid === deck.uid)!.today?.revDone ?? 0;
+    // Partial delivery (sequences 1 and 3): only the delivered reviews count.
+    expect(await colB.applyReviewEvents([events[0], events[2]])).toBe(2);
+    expect(revDoneB()).toBe(2);
+    // The late fill brings the counter to exactly the origin device's count.
+    expect(await colB.applyReviewEvents([events[1]])).toBe(1);
+    expect(revDoneB()).toBe(3);
+
+    // A device that received the batch gap-free agrees.
+    const colC = (await loadDevice(cloneBaseRows(pA))).col;
+    expect(await colC.applyReviewEvents(events)).toBe(3);
+    const deckC = [...colC.decks.values()].find((d) => d.uid === deck.uid)!;
+    expect(deckC.today?.revDone).toBe(revDoneB());
+  });
+
+  it('counters survive a restart mid-pull and re-delivery after restart does not double-count', async () => {
+    const { col: colA, deck, card: base, persistence: pA } = await makeCollection();
+    const note = colA.addNote(NT_BASIC, ['fresh', 'back'], [], deck.id);
+    const newCard = colA.cardsOfNote(note.id)[0];
+    await colA.flush();
+    const deviceB = await loadDevice(cloneBaseRows(pA));
+
+    await colA.answer(base.id, 3, 900);
+    await colA.answer(newCard.id, 3, 900);
+    const events = [...colA.events.values()]
+      .filter((e) => e.kind === 'review')
+      .sort((a, b) => a.deviceSequence - b.deviceSequence);
+    expect(events).toHaveLength(2);
+
+    expect(await deviceB.col.applyReviewEvents([events[0]])).toBe(1);
+
+    // Restart between batches: the applied event and its count persist.
+    const reloaded = new Collection(deviceB.persistence);
+    reloaded.clock = () => NOW;
+    await reloaded.load();
+    const counters = () => {
+      const deckB = [...reloaded.decks.values()].find((d) => d.uid === deck.uid)!;
+      return { newDone: deckB.today?.newDone ?? 0, revDone: deckB.today?.revDone ?? 0 };
+    };
+    expect(counters()).toEqual({ newDone: 0, revDone: 1 });
+
+    // Re-delivering the already-applied event after the restart counts
+    // nothing again; the remaining event then completes the pull.
+    expect(await reloaded.applyReviewEvents([events[0]])).toBe(0);
+    expect(counters()).toEqual({ newDone: 0, revDone: 1 });
+    expect(await reloaded.applyReviewEvents([events[1]])).toBe(1);
+    expect(counters()).toEqual({ newDone: 1, revDone: 1 });
+
+    await reloaded.replayStoredEvents();
+    expect(counters()).toEqual({ newDone: 1, revDone: 1 });
+  });
+
+  it('an event from a prior scheduling day does not increment the current day', async () => {
+    const { col: colA, deck, card: base, persistence: pA } = await makeCollection();
+    const colB = (await loadDevice(cloneBaseRows(pA))).col;
+
+    // The review happened yesterday on device A but only syncs today.
+    colA.clock = () => NOW - 86_400_000;
+    await colA.answer(base.id, 3, 900);
+    const events = [...colA.events.values()].filter((e) => e.kind === 'review');
+    expect(events).toHaveLength(1);
+    expect(dayOf(events[0].occurredAt, 4)).toBe(colB.today - 1);
+
+    expect(await colB.applyReviewEvents(events)).toBe(1);
+    // History is kept; today's counters are untouched.
+    expect(colB.events.size).toBe(1);
+    expect(colB.revlog.size).toBe(1);
+    const deckB = [...colB.decks.values()].find((d) => d.uid === deck.uid)!;
+    expect(deckB.today?.newDone ?? 0).toBe(0);
+    expect(deckB.today?.revDone ?? 0).toBe(0);
+    expect(colB.deriveTodayCounters()).toMatchObject({ newDone: 0, revDone: 0, countedThrough: null });
+
+    await colB.replayStoredEvents();
+    expect(colB.deriveTodayCounters()).toMatchObject({ newDone: 0, revDone: 0, countedThrough: null });
+  });
+
+  it('day rollover resets the counters and the next day counts from zero', async () => {
+    const { col: colA, deck, card: base, persistence: pA } = await makeCollection();
+    const colB = (await loadDevice(cloneBaseRows(pA))).col;
+
+    await colA.answer(base.id, 3, 900);
+    const events = [...colA.events.values()].filter((e) => e.kind === 'review');
+    expect(await colB.applyReviewEvents(events)).toBe(1);
+    expect(colB.deriveTodayCounters().revDone).toBe(1);
+
+    // The scheduling day rolls over: yesterday's review no longer counts,
+    // and re-delivering it does not increment the new day.
+    colB.clock = () => NOW + 86_400_000;
+    await colB.replayStoredEvents();
+    expect(colB.deriveTodayCounters()).toMatchObject({ newDone: 0, revDone: 0, countedThrough: null });
+    expect(await colB.applyReviewEvents(events)).toBe(0);
+    expect(colB.deriveTodayCounters()).toMatchObject({ newDone: 0, revDone: 0, countedThrough: null });
+
+    // A fresh answer on the new day counts from zero, not from yesterday.
+    await colB.answer(base.id, 3, 900);
+    const deckB = [...colB.decks.values()].find((d) => d.uid === deck.uid)!;
+    expect(deckB.today?.day).toBe(colB.today);
+    expect(deckB.today?.revDone).toBe(1);
+    expect(colB.deriveTodayCounters().revDone).toBe(1);
+  });
 });
 
 describe('leech tag after undo (SYNC_TEST_PLAN §6)', () => {
