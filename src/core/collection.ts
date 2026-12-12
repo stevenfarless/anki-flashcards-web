@@ -1705,7 +1705,9 @@ export class Collection {
         for (const c of toUnbury) {
           const baseState = CLONE(c);
           const now = this.clock();
-          this.put('cards', { ...c, buried: 0, buriedDay: undefined, mod: now });
+          // The buriedDay key must be absent, not present-with-undefined (#149).
+          const { buriedDay: _buriedDay, ...unburied } = c;
+          this.put('cards', { ...unburied, buried: 0, mod: now });
           this.recordManualEvent(
             baseState,
             this.cards.get(c.id)!,
@@ -2538,7 +2540,10 @@ export class Collection {
         const outcome = nextStates(card, sched, priorRevlogs)[rating];
         let next = outcome.card;
         if (next.odid !== undefined) {
-          next.odue = undefined;
+          // Clear the original due (so returnHome does not restore the
+          // stale due over the new one): the key must be absent, not
+          // present-with-undefined (#149).
+          delete next.odue;
           if (next.state === CardState.Review) next = this.returnHome(next);
         }
         const early =
@@ -2810,7 +2815,11 @@ export class Collection {
   }
 
   unbury(ids: number[]) {
-    this.cardOp('Unbury', ids, (c) => ({ ...c, buried: 0, buriedDay: undefined }));
+    // The buriedDay key must be absent, not present-with-undefined (#149).
+    this.cardOp('Unbury', ids, (c) => {
+      const { buriedDay: _buriedDay, ...rest } = c;
+      return { ...rest, buried: 0 };
+    });
   }
 
   unburyDeck(deckId: number) {
@@ -2847,13 +2856,17 @@ export class Collection {
           ivl: 0,
           ease: 0,
           step: 0,
-          stability: undefined,
-          difficulty: undefined,
-          lastReview: undefined,
           reps: resetCounts ? 0 : c.reps,
           lapses: resetCounts ? 0 : c.lapses,
           mod: now,
         };
+        // A forgotten card has no FSRS state: the keys must be absent,
+        // not present-with-undefined. An explicit `undefined` survives
+        // structuredClone into every later event built from this card,
+        // and Firestore rejects it, poisoning sync (#149).
+        delete next.stability;
+        delete next.difficulty;
+        delete next.lastReview;
         this.put('cards', next);
         const revlog = this.addRevlog({
           cardId: id,

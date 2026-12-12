@@ -114,10 +114,37 @@ function isRecordStore(store: string): store is RecordStore {
   return (RECORD_STORES as readonly string[]).includes(store);
 }
 
+/**
+ * Deep-cleans a wire payload for Firestore: the SDK rejects `undefined`
+ * anywhere in a document (it throws synchronously from WriteBatch.set),
+ * and card objects can carry explicit `undefined` values for optional
+ * fields — a forgotten card's stability/difficulty/lastReview, an
+ * unburied card's buriedDay, a filtered-deck review's odue. Dropping the
+ * key is lossless (a missing key means the same thing as `undefined`
+ * everywhere the value is read), so a poisoned event pushes cleanly
+ * instead of failing the batch forever (#149). Only plain objects and
+ * arrays are recursed into; anything else (a serverTimestamp sentinel,
+ * a Date) passes through untouched. Array elements that are `undefined`
+ * become `null`, matching JSON.
+ */
+export function stripUndefinedDeep(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => (item === undefined ? null : stripUndefinedDeep(item)));
+  if (value !== null && typeof value === 'object') {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return value;
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (entry !== undefined) out[key] = stripUndefinedDeep(entry);
+    }
+    return out;
+  }
+  return value;
+}
+
 /** The wire form of an event: the stored payload, without local delivery state. */
 export function eventToWire(event: ReviewEvent): Record<string, unknown> {
   const { delivery: _delivery, ...payload } = event;
-  return payload as unknown as Record<string, unknown>;
+  return stripUndefinedDeep(payload) as Record<string, unknown>;
 }
 
 function stripReceivedAt(data: Record<string, unknown>): Record<string, unknown> {
@@ -404,36 +431,58 @@ export class FirestoreSyncClient implements SyncClientLike {
         acked = batch;
         acks.push(...batch.map((event) => ({ opId: event.eventId, status: 'accepted' as const })));
       } catch (error) {
-        if (!(error instanceof FirestoreTransportError) || !error.maybeCommitted) throw error;
-        const found = await backend.getEventDocs(batch.map((event) => event.eventId));
-        const retry: ReviewEvent[] = [];
-        for (const event of batch) {
-          const doc = found.get(event.eventId);
-          if (!doc) {
-            retry.push(event);
-            continue;
+        if (
+          error instanceof FirestoreTransportError &&
+          !error.maybeCommitted &&
+          !error.retryable &&
+          error.code === 'invalid-argument'
+        ) {
+          // A validation failure (invalid-argument from WriteBatch.set):
+          // the batch definitely was not written, and the payload can
+          // never succeed as-is, so retrying it whole would fail forever.
+          // Isolate the bad events one at a time so a single invalid
+          // event cannot block the outbox (#149). Quarantine applies
+          // only when a sibling in the same batch wrote fine, proving
+          // the fault is per-event; if every event fails the same way
+          // the failure may be environmental, so rethrow instead.
+          const isolated = await this.isolateInvalidEvents(backend, batch, wire);
+          if (!isolated.acked.length && !isolated.quarantined.size) throw error;
+          acked.push(...isolated.acked);
+          acks.push(...isolated.acks);
+          for (const eventId of isolated.quarantined) quarantined.add(eventId);
+        } else if (!(error instanceof FirestoreTransportError) || !error.maybeCommitted) {
+          throw error;
+        } else {
+          const found = await backend.getEventDocs(batch.map((event) => event.eventId));
+          const retry: ReviewEvent[] = [];
+          for (const event of batch) {
+            const doc = found.get(event.eventId);
+            if (!doc) {
+              retry.push(event);
+              continue;
+            }
+            if (wirePayloadEquals(doc.data, eventToWire(event))) {
+              acked.push(event);
+              acks.push({ opId: event.eventId, status: 'already-applied', serverSeq: doc.receivedAtMs?.toString() });
+            } else {
+              quarantined.add(event.eventId);
+              acks.push({ opId: event.eventId, status: 'rejected', reason: 'payload-mismatch' });
+              console.warn(`[Firestore sync] Event ${event.eventId} quarantined: server payload differs from outbox payload.`);
+            }
           }
-          if (wirePayloadEquals(doc.data, eventToWire(event))) {
-            acked.push(event);
-            acks.push({ opId: event.eventId, status: 'already-applied', serverSeq: doc.receivedAtMs?.toString() });
-          } else {
-            quarantined.add(event.eventId);
-            acks.push({ opId: event.eventId, status: 'rejected', reason: 'payload-mismatch' });
-            console.warn(`[Firestore sync] Event ${event.eventId} quarantined: server payload differs from outbox payload.`);
+          // Events the pre-check confirmed on the server are acked before
+          // the retry write: a failed retry must not leave confirmed events
+          // pending (§4).
+          if (acked.length) {
+            this.col.markEventsAcked(acked.map((event) => event.eventId));
+            await this.col.flush();
+            acked = [];
           }
-        }
-        // Events the pre-check confirmed on the server are acked before
-        // the retry write: a failed retry must not leave confirmed events
-        // pending (§4).
-        if (acked.length) {
-          this.col.markEventsAcked(acked.map((event) => event.eventId));
-          await this.col.flush();
-          acked = [];
-        }
-        if (retry.length) {
-          await backend.writeEvents(retry.map((event) => ({ id: event.eventId, data: eventToWire(event) })));
-          acked.push(...retry);
-          acks.push(...retry.map((event) => ({ opId: event.eventId, status: 'accepted' as const })));
+          if (retry.length) {
+            await backend.writeEvents(retry.map((event) => ({ id: event.eventId, data: eventToWire(event) })));
+            acked.push(...retry);
+            acks.push(...retry.map((event) => ({ opId: event.eventId, status: 'accepted' as const })));
+          }
         }
       }
       if (acked.length) {
@@ -444,6 +493,49 @@ export class FirestoreSyncClient implements SyncClientLike {
       this.saveState();
     }
     return acks;
+  }
+
+  /**
+   * Isolates the events a validation failure rejected: rewrites the batch
+   * one event at a time, acking the events that write fine and
+   * quarantining the ones that fail the same way. An event whose single
+   * write fails ambiguously (maybeCommitted) or with any other error is
+   * left pending — it retries on the next run, as before. Returns empty
+   * acked/quarantined sets when nothing wrote fine, so the caller can
+   * rethrow instead of quarantining a possibly environmental failure.
+   */
+  private async isolateInvalidEvents(
+    backend: FirestoreBackend,
+    batch: ReviewEvent[],
+    wire: { id: string; data: Record<string, unknown> }[],
+  ): Promise<{ acked: ReviewEvent[]; acks: SyncAck[]; quarantined: Set<string> }> {
+    const wireById = new Map(wire.map((w) => [w.id, w.data]));
+    const acked: ReviewEvent[] = [];
+    const acks: SyncAck[] = [];
+    const quarantined = new Set<string>();
+    let succeeded = 0;
+    for (const event of batch) {
+      try {
+        await backend.writeEvents([{ id: event.eventId, data: wireById.get(event.eventId)! }]);
+        succeeded++;
+        acked.push(event);
+        acks.push({ opId: event.eventId, status: 'accepted' });
+      } catch (singleError) {
+        if (
+          singleError instanceof FirestoreTransportError &&
+          !singleError.maybeCommitted &&
+          !singleError.retryable &&
+          singleError.code === 'invalid-argument'
+        ) {
+          quarantined.add(event.eventId);
+          acks.push({ opId: event.eventId, status: 'rejected', reason: 'invalid-payload' });
+          console.warn(`[Firestore sync] Event ${event.eventId} quarantined: payload rejected by the server.`);
+        }
+        // Any other failure leaves the event pending for the next run.
+      }
+    }
+    if (succeeded === 0) return { acked: [], acks: [], quarantined: new Set() };
+    return { acked, acks, quarantined };
   }
 
   /**
@@ -558,9 +650,9 @@ export class FirestoreSyncClient implements SyncClientLike {
       // as deck writes (§13.1): N deck writes per review, all contending
       // on the same hot docs.
       const { today: _today, ...rest } = record;
-      return rest as Record<string, unknown>;
+      return stripUndefinedDeep(rest) as Record<string, unknown>;
     }
-    return record;
+    return stripUndefinedDeep(record) as Record<string, unknown>;
   }
 
   // ---------- pull ----------

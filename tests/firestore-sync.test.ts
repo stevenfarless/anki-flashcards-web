@@ -9,6 +9,7 @@ import {
   computeBackoffDelay,
   counterExtends,
   eventToWire,
+  stripUndefinedDeep,
   wirePayloadEquals,
 } from '../src/sync/firestoreTransport';
 import type { CountedThrough } from '../src/sync/firestoreState';
@@ -38,7 +39,8 @@ class FakeFirestoreBackend implements FirestoreBackend {
   /** Fault for every write until cleared. */
   failWritesWith: FirestoreTransportError | null = null;
   rejectCounterWrites = false;
-  /** Event ids hidden from queryCollection (partial delivery); gap fill bypasses this. */
+  /** Event ids rejected as invalid on write, as if WriteBatch.set validation threw. */
+  rejectEventIds = new Set<string>();
   dropPullIds = new Set<string>();
   /** Event ids hidden from the targeted gap fill as well (gap persists). */
   dropGapFillIds = new Set<string>();
@@ -82,6 +84,14 @@ class FakeFirestoreBackend implements FirestoreBackend {
   async writeEvents(docs: { id: string; data: Record<string, unknown> }[]): Promise<void> {
     this.writeEventCalls++;
     if (this.failWritesWith) throw this.failWritesWith;
+    // Mimics the real SDK: set() validates synchronously and throws
+    // before anything is committed when one doc is invalid (#149).
+    if (docs.some((d) => this.rejectEventIds.has(d.id))) {
+      throw new FirestoreTransportError(
+        'Function WriteBatch.set() called with invalid data. Unsupported field value: undefined',
+        { maybeCommitted: false, code: 'invalid-argument', retryable: false },
+      );
+    }
     if (this.failNextWrite === 'after-commit') {
       for (const d of docs) this.events.set(d.id, { data: structuredClone(d.data), receivedAtMs: this.nextReceivedAt() });
     }
@@ -941,5 +951,145 @@ describe('startServerSync generation guard', () => {
     await second;
     expect(setIntervalSpy).toHaveBeenCalledTimes(1);
     setIntervalSpy.mockRestore();
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* #149: explicit `undefined` in events must never poison sync         */
+/* ------------------------------------------------------------------ */
+
+function assertNoUndefined(value: unknown, path = '$'): void {
+  if (value === undefined) throw new Error(`undefined value at ${path}`);
+  if (Array.isArray(value)) {
+    value.forEach((item, i) => assertNoUndefined(item, `${path}[${i}]`));
+  } else if (value !== null && typeof value === 'object') {
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      assertNoUndefined(entry, `${path}.${key}`);
+    }
+  }
+}
+
+describe('undefined values in events never poison sync (#149)', () => {
+  it('stripUndefinedDeep drops undefined keys, nulls array holes, keeps the rest', () => {
+    const date = new Date(0);
+    const cleaned = stripUndefinedDeep({
+      a: 1,
+      b: undefined,
+      c: { d: undefined, e: 'x' },
+      f: [1, undefined, 3],
+      g: null,
+      h: date,
+    }) as Record<string, unknown>;
+    expect(cleaned).toEqual({ a: 1, c: { e: 'x' }, f: [1, null, 3], g: null, h: date });
+    expect('b' in cleaned).toBe(false);
+    expect('d' in (cleaned.c as Record<string, unknown>)).toBe(false);
+    expect(cleaned.h).toBe(date);
+  });
+
+  it('forget leaves no stability/difficulty/lastReview keys on the card', async () => {
+    const fake = new FakeFirestoreBackend();
+    const a = await makeDevice(fake);
+    a.col.forget([a.card.id]);
+    const card = a.col.cards.get(a.card.id)!;
+    expect(card.state).toBe(CardState.New);
+    expect('stability' in card).toBe(false);
+    expect('difficulty' in card).toBe(false);
+    expect('lastReview' in card).toBe(false);
+  });
+
+  it('unbury leaves no buriedDay key on the card', async () => {
+    const fake = new FakeFirestoreBackend();
+    const a = await makeDevice(fake);
+    a.col.bury([a.card.id]);
+    expect(a.col.cards.get(a.card.id)!.buriedDay).toBe(a.col.today);
+    a.col.unbury([a.card.id]);
+    const card = a.col.cards.get(a.card.id)!;
+    expect(card.buried).toBe(0);
+    expect('buriedDay' in card).toBe(false);
+  });
+
+  it('grading a forgotten card produces wire-clean events', async () => {
+    const fake = new FakeFirestoreBackend();
+    const a = await makeDevice(fake);
+    a.col.forget([a.card.id]);
+    await answer(a, 3);
+    expect([...a.col.events.values()]).toHaveLength(2);
+    for (const event of a.col.events.values()) assertNoUndefined(eventToWire(event));
+  });
+
+  it('undoing a grade on a forgotten card produces wire-clean events', async () => {
+    const fake = new FakeFirestoreBackend();
+    const a = await makeDevice(fake);
+    a.col.forget([a.card.id]);
+    await answer(a, 3);
+    a.col.undo();
+    await a.col.flush();
+    expect([...a.col.events.values()]).toHaveLength(3);
+    for (const event of a.col.events.values()) assertNoUndefined(eventToWire(event));
+  });
+
+  it('forget, grade, undo syncs fully with no error state', async () => {
+    const fake = new FakeFirestoreBackend();
+    const a = await makeDevice(fake);
+    a.col.forget([a.card.id]);
+    await answer(a, 3);
+    a.col.undo();
+    await a.col.flush();
+    await a.client.sync();
+    expect(a.client.status.state).toBe('idle');
+    expect(pendingEventIds(a.col)).toEqual([]);
+    expect(fake.events.size).toBe(3);
+    for (const doc of fake.events.values()) assertNoUndefined(doc.data);
+  });
+
+  it('an already-poisoned stored event recovers: it pushes sanitized', async () => {
+    const fake = new FakeFirestoreBackend();
+    const a = await makeDevice(fake);
+    await answer(a, 3);
+    // Simulate the test account's stored poison: stamp explicit undefined
+    // onto the review event's baseState, as forget() used to do.
+    const event = [...a.col.events.values()][0];
+    (event.baseState as unknown as Record<string, unknown>).stability = undefined;
+    await a.client.sync();
+    expect(a.client.status.state).toBe('idle');
+    expect(pendingEventIds(a.col)).toEqual([]);
+    const stored = fake.events.get(event.eventId)!;
+    expect('stability' in (stored.data.baseState as Record<string, unknown>)).toBe(false);
+  });
+
+  it('one invalid event does not block the rest of the batch', async () => {
+    const fake = new FakeFirestoreBackend();
+    const a = await makeDevice(fake);
+    await answer(a, 3);
+    await answer(a, 3);
+    const events = [...a.col.events.values()].sort((x, y) => x.deviceSequence - y.deviceSequence);
+    expect(events).toHaveLength(2);
+    fake.rejectEventIds.add(events[1].eventId);
+    await a.client.sync();
+    expect(a.client.status.state).toBe('idle');
+    expect(fake.events.has(events[0].eventId)).toBe(true);
+    expect(fake.events.has(events[1].eventId)).toBe(false);
+    expect(pendingEventIds(a.col)).toEqual([events[1].eventId]);
+    const callsAfterFirst = fake.writeEventCalls;
+    await a.client.sync();
+    expect(fake.writeEventCalls).toBe(callsAfterFirst);
+    expect(a.client.status.state).toBe('idle');
+  });
+
+  it('a batch where every event fails validation rethrows instead of quarantining', async () => {
+    const fake = new FakeFirestoreBackend();
+    const a = await makeDevice(fake);
+    await answer(a, 3);
+    const event = [...a.col.events.values()][0];
+    fake.rejectEventIds.add(event.eventId);
+    await a.client.sync();
+    expect(a.client.status.state).toBe('error');
+    expect(pendingEventIds(a.col)).toEqual([event.eventId]);
+    expect(fake.events.size).toBe(0);
+    fake.rejectEventIds.clear();
+    fake.clock.now += 2000;
+    await a.client.sync();
+    expect(a.client.status.state).toBe('idle');
+    expect(fake.events.size).toBe(1);
   });
 });
