@@ -258,6 +258,7 @@ export class Collection {
     }
     this.reseedLastId();
     this.migrateIdentity();
+    this.dedupeRevlog();
     const meta = all.meta as { key: string; value: unknown }[];
     const s = meta.find((m) => m.key === 'settings');
     this.settings = { ...CLONE(DEFAULT_SETTINGS), ...((s?.value as Partial<Settings>) ?? {}) };
@@ -441,6 +442,39 @@ export class Collection {
         dirty = true;
       }
       if (dirty) this.queuePut('revlog', r.id, r);
+    }
+  }
+
+  /**
+   * Heals duplicate revlog rows (#150): two rows sharing an eventId are
+   * the same review recorded twice. Materialisation keys by eventId, but
+   * only against this instance's memory — a second writer sharing the
+   * database (an app-update overlap, a second tab) can materialise a
+   * pulled event before the first writer's row is visible to it, keyed
+   * by a fresh numeric id. The duplicate then counts in every log-based
+   * Stats section and feeds FSRS a phantom review, and no compensated
+   * set can exclude it when its event was never undone. Collapse to one
+   * row at load: keep the originator's row (the id the event carries)
+   * when the event is in the log, else the earliest id. Extras are
+   * deleted local-only; the event log is the transport, so nothing
+   * syncs and other devices heal their own copies the same way.
+   */
+  private dedupeRevlog() {
+    const byEventId = new Map<string, Revlog[]>();
+    for (const row of this.revlog.values()) {
+      if (!row.eventId) continue;
+      const list = byEventId.get(row.eventId);
+      if (list) list.push(row);
+      else byEventId.set(row.eventId, [row]);
+    }
+    for (const [eventId, rows] of byEventId) {
+      if (rows.length < 2) continue;
+      const templateId = this.events.get(eventId)?.result.revlog?.id;
+      rows.sort((a, b) => a.id - b.id);
+      const keep = rows.find((r) => r.id === templateId) ?? rows[0];
+      for (const row of rows) {
+        if (row !== keep) this.remove('revlog', row.id, { journal: false });
+      }
     }
   }
 
@@ -1329,6 +1363,7 @@ export class Collection {
   /** Applies records from the sync server. Local changes that are newer win. */
   applyRemote(rows: { store: string; id: string; changedAt: number; data: unknown | null }[]): number {
     let applied = 0;
+    let changedEntities = false;
     this.applyingRemote = true;
     try {
       for (const r of rows) {
@@ -1337,21 +1372,39 @@ export class Collection {
         if (local !== undefined) this.syncJournal.delete(`${r.store}:${r.id}`);
         if (r.store === 'settings') {
           if (r.data) {
-            this.settings = { ...CLONE(DEFAULT_SETTINGS), ...(r.data as Partial<Settings>) };
+            const next = { ...CLONE(DEFAULT_SETTINGS), ...(r.data as Partial<Settings>) };
+            // The pull lookback re-delivers the settings doc this device
+            // just pushed. An echo changes nothing; applying it anyway
+            // used to clear the undo stack, so Undo died after an
+            // ordinary grade whenever a sync run landed in between
+            // (#154).
+            if (JSON.stringify(next) === JSON.stringify(this.settings)) continue;
+            this.settings = next;
             this.queuePut('meta', 'settings', { key: 'settings', value: this.settings });
+            applied++;
           }
         } else if (r.data === null) {
+          if (!this.mapFor(r.store as StoreName).has(Number(r.id))) continue;
           this.remove(r.store as StoreName, Number(r.id));
+          applied++;
+          changedEntities = true;
         } else {
+          const current = this.mapFor(r.store as StoreName).get(Number(r.id));
+          // Echo of a row this device just pushed: identical content
+          // changes nothing and must not clear the undo stack (#154).
+          if (current !== undefined && JSON.stringify(current) === JSON.stringify(r.data)) continue;
           this.put(r.store as StoreName, r.data as { id: number });
+          applied++;
+          changedEntities = true;
         }
-        applied++;
       }
     } finally {
       this.applyingRemote = false;
     }
     if (applied) {
-      this.undoStack = [];
+      // Only a genuine entity change invalidates undo entries; a
+      // settings pull, echo or remote, leaves them valid (#154).
+      if (changedEntities) this.undoStack = [];
       this.emit();
     }
     return applied;
@@ -3291,13 +3344,25 @@ export class Collection {
 
   /** Runs a bulk mutation without recording undo history. */
   bulk<T>(label: string, fn: (api: BulkApi) => T, opts: { lowPriority?: boolean } = {}): T {
+    // One eventId, one revlog row (#150): a merged backup can carry a
+    // review this collection already has under a different numeric id
+    // (the other device's row), and putting it would double-count the
+    // review in Stats and FSRS history.
+    let revlogEventIds: Set<string> | undefined;
     const api: BulkApi = {
       putCard: (c) => this.put('cards', c),
       putNote: (n) => this.put('notes', n),
       putNotetype: (n) => this.put('notetypes', n),
       putDeck: (d) => this.put('decks', d),
       putConfig: (c) => this.put('configs', c),
-      putRevlog: (r) => this.put('revlog', r),
+      putRevlog: (r) => {
+        if (r.eventId) {
+          revlogEventIds ??= new Set([...this.revlog.values()].map((row) => row.eventId));
+          if (revlogEventIds.has(r.eventId) && this.revlog.get(r.id)?.eventId !== r.eventId) return;
+          revlogEventIds.add(r.eventId);
+        }
+        this.put('revlog', r);
+      },
       putEvent: (e) => this.putEvent(e),
       removeCard: (id) => this.remove('cards', id),
       newId: () => this.newId(),
