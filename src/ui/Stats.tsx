@@ -451,8 +451,10 @@ export function Stats() {
     const log = scopeRevlog(col.revlog.values(), cardIds);
     // Reviews undone by a patch compensation stay in the append-only log,
     // so the same compensated set PR #104 uses for the deck counters is
-    // passed to todayStats: the Today panel must agree with the counters.
-    // Only the answer counts are excluded; the time spent still counts.
+    // passed to every Stats section: the Today panel, the chart, the
+    // heatmap, the hourly breakdown, the answer buttons and true retention
+    // must all agree about which answers stand. Only the answer counts are
+    // excluded; the time spent still counts.
     const compensated = compensatedEventIds([...col.events.values()]);
     const retr: number[] = [];
     for (const c of cards) {
@@ -464,6 +466,7 @@ export function Stats() {
       cards,
       log,
       retr,
+      compensated,
       counts: cardCounts(cards),
       intervals: intervalHistogram(cards),
       ease: easeHistogram(cards),
@@ -471,8 +474,8 @@ export function Stats() {
       stability: stabilityHistogram(cards),
       retrievability: retrievabilityHistogram(retr),
       today: todayStats(log, today, roll, compensated),
-      retention: trueRetention(log, today, roll),
-      heat: heatmap(log, today, roll, 365),
+      retention: trueRetention(log, today, roll, compensated),
+      heat: heatmap(log, today, roll, 365, compensated),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version, scopeId, today, roll]);
@@ -482,15 +485,15 @@ export function Stats() {
     const back = backDays(period, scoped.log, today, roll);
     const ahead = aheadDays(period);
     const fc = forecast(scoped.cards, today, ahead);
-    const days = reviewsPerDay(scoped.log, today, roll, back);
+    const days = reviewsPerDay(scoped.log, today, roll, back, scoped.compensated);
     return {
       back,
       ahead,
       fc,
       days,
       totals: reviewTotals(days),
-      hours: hourly(scoped.log, today, roll, back),
-      buttons: answerButtons(scoped.log, today, roll, back),
+      hours: hourly(scoped.log, today, roll, back, scoped.compensated),
+      buttons: answerButtons(scoped.log, today, roll, back, scoped.compensated),
     };
   }, [scoped, period, today, roll]);
 

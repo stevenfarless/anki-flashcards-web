@@ -209,8 +209,23 @@ export function reviewKind(r: Revlog): ReviewKind | undefined {
 export const bucketTotal = (b: DayBucket) => REVIEW_KINDS.reduce((n, k) => n + b.counts[k], 0);
 export const bucketTime = (b: DayBucket) => REVIEW_KINDS.reduce((n, k) => n + b.times[k], 0);
 
-/** One bucket per day for the last `days` days, oldest first; the last bucket is today. */
-export function reviewsPerDay(revlog: Revlog[], today: number, rolloverHour: number, days: number): DayBucket[] {
+/** One bucket per day for the last `days` days, oldest first; the last bucket is today.
+ *
+ * `compensated` holds the event IDs of reviews undone by a patch
+ * compensation (see compensatedEventIds() in replay.ts, the same set
+ * todayStats takes). An undone review's revlog row stays in the
+ * append-only log, but the answer no longer stands, so it is excluded
+ * from the counts while its time stays in `times`: the minutes were
+ * genuinely spent studying, matching the Today panel's decision in #105.
+ * Callers that pass no set get the old behaviour.
+ */
+export function reviewsPerDay(
+  revlog: Revlog[],
+  today: number,
+  rolloverHour: number,
+  days: number,
+  compensated: ReadonlySet<string> = EMPTY_SET,
+): DayBucket[] {
   const first = today - days + 1;
   const out: DayBucket[] = [];
   for (let i = 0; i < days; i++) out.push({ day: first + i, span: 1, counts: emptyKinds(), times: emptyKinds() });
@@ -219,8 +234,11 @@ export function reviewsPerDay(revlog: Revlog[], today: number, rolloverHour: num
     if (!kind || r.ease === 0) continue;
     const idx = dayOf(r.id, rolloverHour) - first;
     if (idx < 0 || idx >= days) continue;
-    out[idx].counts[kind]++;
+    // Time was genuinely spent even on an answer later undone; only the
+    // answer count is excluded, as in todayStats.
     out[idx].times[kind] += r.time;
+    if (compensated.has(r.eventId)) continue;
+    out[idx].counts[kind]++;
   }
   return out;
 }
@@ -440,12 +458,27 @@ export function heatLevel(count: number, max: number): 0 | 1 | 2 | 3 | 4 {
   return Math.max(1, Math.min(4, Math.ceil((count / max) * 4))) as 1 | 2 | 3 | 4;
 }
 
-/** Review counts for the last `days` days laid out in week columns starting on Sunday. */
-export function heatmap(revlog: Revlog[], today: number, rolloverHour: number, days = 365): Heatmap {
+/** Review counts for the last `days` days laid out in week columns starting on Sunday.
+ *
+ * `compensated` holds the event IDs of reviews undone by a patch
+ * compensation (see compensatedEventIds() in replay.ts). An undone review's
+ * revlog row stays in the append-only log, but the answer no longer stands,
+ * so it is excluded from the counts, the totals, and the streaks — a day
+ * whose only review was undone reads as unstudied, matching the Today
+ * panel. Callers that pass no set get the old behaviour.
+ */
+export function heatmap(
+  revlog: Revlog[],
+  today: number,
+  rolloverHour: number,
+  days = 365,
+  compensated: ReadonlySet<string> = EMPTY_SET,
+): Heatmap {
   const first = today - days + 1;
   const counts = new Array<number>(days).fill(0);
   for (const r of revlog) {
     if (!isAnswer(r)) continue;
+    if (compensated.has(r.eventId)) continue;
     const i = dayOf(r.id, rolloverHour) - first;
     if (i >= 0 && i < days) counts[i]++;
   }
@@ -498,12 +531,25 @@ export interface HourBucket {
   correct: number;
 }
 
-/** Answers per local hour of day over the last `days` days. */
-export function hourly(revlog: Revlog[], today: number, rolloverHour: number, days: number): HourBucket[] {
+/** Answers per local hour of day over the last `days` days.
+ *
+ * `compensated` holds the event IDs of reviews undone by a patch
+ * compensation (see compensatedEventIds() in replay.ts). An undone review's
+ * answer no longer stands, so it is excluded from both the count and the
+ * correct count. Callers that pass no set get the old behaviour.
+ */
+export function hourly(
+  revlog: Revlog[],
+  today: number,
+  rolloverHour: number,
+  days: number,
+  compensated: ReadonlySet<string> = EMPTY_SET,
+): HourBucket[] {
   const first = today - days + 1;
   const out: HourBucket[] = Array.from({ length: 24 }, (_, hour) => ({ hour, count: 0, correct: 0 }));
   for (const r of revlog) {
     if (!isAnswer(r) || dayOf(r.id, rolloverHour) < first) continue;
+    if (compensated.has(r.eventId)) continue;
     const b = out[new Date(r.id).getHours()];
     b.count++;
     if (r.ease > 1) b.correct++;
@@ -520,7 +566,19 @@ export interface AnswerButtons {
   counts: Record<ButtonGroup, [number, number, number, number]>;
 }
 
-export function answerButtons(revlog: Revlog[], today: number, rolloverHour: number, days: number): AnswerButtons {
+/**
+ * `compensated` holds the event IDs of reviews undone by a patch
+ * compensation (see compensatedEventIds() in replay.ts). An undone review's
+ * answer no longer stands, so it is excluded from the counts. Callers that
+ * pass no set get the old behaviour.
+ */
+export function answerButtons(
+  revlog: Revlog[],
+  today: number,
+  rolloverHour: number,
+  days: number,
+  compensated: ReadonlySet<string> = EMPTY_SET,
+): AnswerButtons {
   const first = today - days + 1;
   const counts: AnswerButtons['counts'] = {
     learning: [0, 0, 0, 0],
@@ -529,6 +587,7 @@ export function answerButtons(revlog: Revlog[], today: number, rolloverHour: num
   };
   for (const r of revlog) {
     if (!isAnswer(r) || r.type === 3) continue;
+    if (compensated.has(r.eventId)) continue;
     if (dayOf(r.id, rolloverHour) < first) continue;
     const group: ButtonGroup = r.type === 1 ? (r.lastIvl >= MATURE_IVL ? 'mature' : 'young') : 'learning';
     counts[group][r.ease - 1]++;
@@ -552,8 +611,18 @@ export const retentionRate = (pass: number, fail: number): number | undefined =>
 /**
  * Review-type answers split by pass/fail for fixed windows ending today. "Last week", "Last month"
  * and "Last year" cover the last 7, 30 and 365 days including today.
+ *
+ * `compensated` holds the event IDs of reviews undone by a patch
+ * compensation (see compensatedEventIds() in replay.ts). An undone review's
+ * answer no longer stands, so it is excluded from every window. Callers
+ * that pass no set get the old behaviour.
  */
-export function trueRetention(revlog: Revlog[], today: number, rolloverHour: number): RetentionRow[] {
+export function trueRetention(
+  revlog: Revlog[],
+  today: number,
+  rolloverHour: number,
+  compensated: ReadonlySet<string> = EMPTY_SET,
+): RetentionRow[] {
   const windows: { label: string; from: number; to: number }[] = [
     { label: 'Today', from: today, to: today },
     { label: 'Yesterday', from: today - 1, to: today - 1 },
@@ -571,6 +640,7 @@ export function trueRetention(revlog: Revlog[], today: number, rolloverHour: num
   }));
   for (const r of revlog) {
     if (r.type !== 1 || r.ease <= 0) continue;
+    if (compensated.has(r.eventId)) continue;
     const d = dayOf(r.id, rolloverHour);
     const mature = r.lastIvl >= MATURE_IVL;
     const pass = r.ease > 1;

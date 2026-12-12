@@ -11,6 +11,7 @@ import {
   groupBuckets,
   heatmap,
   histogram,
+  hourly,
   intervalHistogram,
   niceStep,
   reviewTotals,
@@ -148,6 +149,32 @@ describe('reviewsPerDay', () => {
     expect(days[1].counts.young).toBe(1);
     expect(days[2].counts.young).toBe(1);
   });
+
+  it('excludes undone reviews from counts but keeps their time', () => {
+    const log = [
+      rev(0, { type: 1, lastIvl: 5, time: 2000 }), // undone
+      rev(0, { type: 1, lastIvl: 30, time: 6000 }),
+      rev(0, { type: 0, time: 8000 }),
+    ];
+    const days = reviewsPerDay(log, TODAY, ROLL, 30, new Set([log[0].eventId]));
+    expect(days[29].counts).toEqual({ learn: 1, young: 0, mature: 1, relearn: 0, filtered: 0 });
+    // The undone review's 2s were genuinely spent studying, so they stay
+    // in the time total even though the answer no longer stands.
+    expect(days[29].times.young).toBe(2000);
+    expect(days[29].times.mature).toBe(6000);
+    const t = reviewTotals(days);
+    expect(t.total).toBe(2);
+    expect(t.timeMs).toBe(16000);
+    expect(t.daysStudied).toBe(1);
+  });
+
+  it('reads a day unstudied when its only review was undone, time kept', () => {
+    const log = [rev(0, { type: 1, lastIvl: 5, time: 5000 })];
+    const days = reviewsPerDay(log, TODAY, ROLL, 30, new Set([log[0].eventId]));
+    expect(days[29].counts).toEqual({ learn: 0, young: 0, mature: 0, relearn: 0, filtered: 0 });
+    expect(days[29].times.young).toBe(5000);
+    expect(reviewTotals(days).daysStudied).toBe(0);
+  });
 });
 
 describe('todayStats', () => {
@@ -267,6 +294,19 @@ describe('trueRetention', () => {
     expect(rows['Last year']).toMatchObject({ youngPass: 3, youngFail: 1, maturePass: 2, matureFail: 1 });
     expect(rows['All time']).toMatchObject({ youngPass: 4, youngFail: 1, maturePass: 2, matureFail: 1 });
   });
+
+  it('excludes undone reviews from every window', () => {
+    const log = [
+      rev(0, { ease: 3, lastIvl: 5 }), // undone young pass today
+      rev(0, { ease: 1, lastIvl: 5 }), // young fail today, stands
+      rev(0, { ease: 4, lastIvl: 40 }), // mature pass today, stands
+    ];
+    const rows = Object.fromEntries(
+      trueRetention(log, TODAY, ROLL, new Set([log[0].eventId])).map((r) => [r.label, r]),
+    );
+    expect(rows['Today']).toMatchObject({ youngPass: 0, youngFail: 1, maturePass: 1, matureFail: 0 });
+    expect(rows['All time']).toMatchObject({ youngPass: 0, youngFail: 1, maturePass: 1, matureFail: 0 });
+  });
 });
 
 describe('heatmap', () => {
@@ -296,6 +336,33 @@ describe('heatmap', () => {
     const h = heatmap([rev(1), rev(2), rev(3)], TODAY, ROLL, 30);
     expect(h.currentStreak).toBe(3);
   });
+
+  it('excludes undone reviews from counts, totals and streaks', () => {
+    const log = [rev(0), rev(0), rev(1), rev(2)];
+    const undone = new Set([log[0].eventId, log[2].eventId]);
+    const h = heatmap(log, TODAY, ROLL, 30, undone);
+    expect(h.cells.at(-1)).toMatchObject({ day: TODAY, count: 1 });
+    expect(h.cells.at(-2)).toMatchObject({ count: 0 });
+    expect(h.total).toBe(2);
+    expect(h.daysStudied).toBe(2);
+    // Yesterday's only review was undone, so the streak is just today.
+    expect(h.currentStreak).toBe(1);
+    expect(h.longestStreak).toBe(1);
+  });
+});
+
+describe('hourly', () => {
+  it('excludes undone reviews from counts and correct counts', () => {
+    const log = [
+      rev(0, { ease: 3 }, 9), // undone, 9am
+      rev(0, { ease: 1 }, 9), // stands, 9am
+      rev(0, { ease: 4 }, 14), // stands, 2pm
+    ];
+    const hours = hourly(log, TODAY, ROLL, 30, new Set([log[0].eventId]));
+    expect(hours[9]).toEqual({ hour: 9, count: 1, correct: 0 });
+    expect(hours[14]).toEqual({ hour: 14, count: 1, correct: 1 });
+    expect(hours.reduce((n, b) => n + b.count, 0)).toBe(2);
+  });
 });
 
 describe('answerButtons', () => {
@@ -312,6 +379,20 @@ describe('answerButtons', () => {
     expect(counts.learning).toEqual([1, 0, 1, 0]);
     expect(counts.young).toEqual([0, 0, 0, 1]);
     expect(counts.mature).toEqual([0, 2, 0, 0]);
+  });
+
+  it('excludes undone reviews from the button totals', () => {
+    const log = [
+      rev(0, { type: 0, ease: 1 }), // undone learning Again
+      rev(0, { type: 2, ease: 3 }),
+      rev(0, { type: 1, lastIvl: 5, ease: 4 }), // undone young Easy
+      rev(0, { type: 1, lastIvl: 50, ease: 2 }),
+      rev(0, { type: 3, ease: 3 }),
+    ];
+    const { counts } = answerButtons(log, TODAY, ROLL, 30, new Set([log[0].eventId, log[2].eventId]));
+    expect(counts.learning).toEqual([0, 0, 1, 0]);
+    expect(counts.young).toEqual([0, 0, 0, 0]);
+    expect(counts.mature).toEqual([0, 1, 0, 0]);
   });
 });
 

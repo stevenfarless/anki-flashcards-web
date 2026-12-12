@@ -1,6 +1,10 @@
 import { col } from './state';
 import type { Counts, DeckNode } from '../core/collection';
+import { compensatedEventIds } from '../core/replay';
 import { retentionRate, trueRetention } from '../core/stats';
+
+/** Event IDs of reviews undone by a patch compensation; those answers no longer stand. */
+const compensated = (): ReadonlySet<string> => compensatedEventIds([...col.events.values()]);
 
 // Shared deck helpers for the redesigned Decks screens (PR 2). Everything
 // here is computed from real review data; nothing is sampled or hard-coded.
@@ -27,12 +31,14 @@ export function findDeckNode(nodes: DeckNode[], deckId: number): DeckNode | unde
 }
 
 /** Cards reviewed today (any rating above Again counts as an answer). Same
- * definition as the old "Studied N cards today" line. */
+ * definition as the old "Studied N cards today" line. An undone review no
+ * longer stands, so it is excluded, matching the Stats Today panel. */
 export function studiedToday(): number {
   const startOfToday = col.dayStart(col.today);
+  const undone = compensated();
   let n = 0;
   for (const r of col.revlog.values()) {
-    if (r.id >= startOfToday && r.ease > 0) n++;
+    if (r.id >= startOfToday && r.ease > 0 && !undone.has(r.eventId)) n++;
   }
   return n;
 }
@@ -69,13 +75,15 @@ function deckCardIds(deckId: number): Set<number> {
   return out;
 }
 
-/** Reviews answered today in a deck and its subdecks. */
+/** Reviews answered today in a deck and its subdecks. An undone review no
+ * longer stands, so it is excluded, matching the Stats Today panel. */
 export function studiedTodayForDeck(deckId: number): number {
   const ids = deckCardIds(deckId);
   const startOfToday = col.dayStart(col.today);
+  const undone = compensated();
   let n = 0;
   for (const r of col.revlog.values()) {
-    if (r.id >= startOfToday && r.ease > 0 && ids.has(r.cardId)) n++;
+    if (r.id >= startOfToday && r.ease > 0 && ids.has(r.cardId) && !undone.has(r.eventId)) n++;
   }
   return n;
 }
@@ -88,7 +96,7 @@ export function studiedTodayForDeck(deckId: number): number {
 export function retentionForDeck(deckId: number): number | undefined {
   const ids = deckCardIds(deckId);
   const log = [...col.revlog.values()].filter((r) => ids.has(r.cardId));
-  const rows = trueRetention(log, col.today, col.settings.rolloverHour);
+  const rows = trueRetention(log, col.today, col.settings.rolloverHour, compensated());
   const all = rows[rows.length - 1];
   const rate = retentionRate(all.youngPass + all.maturePass, all.youngFail + all.matureFail);
   return rate === undefined ? undefined : Math.round(rate * 100);
