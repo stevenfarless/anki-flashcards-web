@@ -117,7 +117,14 @@ async function reveal() {
 describe('Study screen structure', () => {
   it('has the top row, progress bar, deck name, centred card stage and bottom', () => {
     expect(study).toContain('class="study-top"');
+    expect(study).toContain('class="study-top-row"');
     expect(study).toContain('class="study-done"');
+    expect(study).toContain('<Icon name="back" />');
+    expect(css).toContain('.study-top { display: flex; flex-direction: column; flex: none; }');
+    expect(css).toContain('justify-content: space-between; gap: 12px;');
+    expect(css).toContain('justify-content: center; flex-wrap: wrap; gap: 6px;');
+    expect(css).toContain('width: 38px; height: 38px; flex: none; border-radius: 50%;');
+    expect(css).toContain('color: var(--label); background: var(--field);');
     expect(study).toContain('class="study-progress"');
     expect(study).toContain('class="study-deck-name"');
     expect(study).toContain('class="card-stage"');
@@ -240,6 +247,28 @@ describe('Study screen behaviour', () => {
     expect(pills).toContain('0 review');
     expect(root.querySelector('.study-deck-name')?.textContent).toBe('Counts');
     expect((root.querySelector('.study-progress i') as HTMLElement).style.width).toBe('0%');
+    // Two-row top bar (#158): Done and the icon actions share row 1, the
+    // counts sit on their own row below, outside the actions row.
+    const top = root.querySelector('.study-top')!;
+    const row = top.querySelector(':scope > .study-top-row')!;
+    expect(row.querySelector('.study-done')?.textContent).toContain('Done');
+    expect(row.querySelector('[data-tour="headerActions"]')).not.toBeNull();
+    expect(row.querySelector('.study-counts')).toBeNull();
+    expect(top.querySelector(':scope > [data-tour="counts"]')).not.toBeNull();
+    expect(row.querySelector('[aria-label="Undo last grade"]')).not.toBeNull();
+    expect(study).toContain('disabled={!col.undoLabel}');
+  });
+
+  it('hides the counts row cleanly when showRemaining is off (#158)', async () => {
+    col.saveSettings({ showRemaining: false });
+    const deck = seedDeck('NoCounts', ['q1']);
+    mount(deck.id);
+    await tick();
+    await tick();
+    expect(root.querySelector('.study-counts')).toBeNull();
+    expect(root.querySelector('.study-top-row .study-done')).not.toBeNull();
+    expect(root.querySelector('.study-top-row [aria-label="More actions"]')).not.toBeNull();
+    expect(root.querySelector('.study-progress')).not.toBeNull();
   });
 
   it('flips on Show answer, then shows four grades with real intervals', async () => {
