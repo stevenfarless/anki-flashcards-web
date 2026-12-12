@@ -16,6 +16,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Production dependencies must stay clean; the full audit (including
+      # dev tooling) is reported but not gated. See docs/dependency-audit.md.
+      - run: npm audit --omit=dev --audit-level=moderate
+      - run: npm audit || true
       - run: npm run check:licenses
       - run: npm run typecheck
       - run: npm test

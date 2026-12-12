@@ -42,7 +42,7 @@ The following packages are direct runtime dependencies or contribute code to the
 
 | Package | Version | License | Copyright / attribution |
 |---|---:|---|---|
-| [DOMPurify](https://github.com/cure53/DOMPurify) | 3.4.17 | MPL-2.0 OR Apache-2.0; this project selects the Apache-2.0 option | Cure53 and contributors |
+| [DOMPurify](https://github.com/cure53/DOMPurify) | 3.5.1 | MPL-2.0 OR Apache-2.0; this project selects the Apache-2.0 option | Cure53 and contributors |
 | [fflate](https://github.com/101arrowz/fflate) | 0.8.3 | MIT | Copyright (c) 2026 Arjun Barrett |
 | [fzstd](https://github.com/101arrowz/fzstd) | 0.1.1 | MIT | Copyright (c) 2020 Arjun Barrett |
 | [idb](https://github.com/jakearchibald/idb) | 8.0.4 | ISC | Copyright (c) 2016 Jake Archibald |
@@ -65,7 +65,7 @@ DOMPurify is dual-licensed under MPL-2.0 or Apache-2.0. This project relies on t
 
 ## Development and build dependencies
 
-The complete version and license metadata for the locked dependency graph is recorded in `package-lock.json`. At the time of this audit, all 706 package entries had license metadata. The non-development entries are MIT, ISC, BSD-3-Clause, 0BSD, or Apache-2.0 (including the DOMPurify dual license and Firebase, listed above).
+The complete version and license metadata for the locked dependency graph is recorded in `package-lock.json`. At the time of this audit, all 735 package entries had license metadata. The non-development entries are MIT, ISC, BSD-3-Clause, 0BSD, or Apache-2.0 (including the DOMPurify dual license and Firebase, listed above).
 
 Development-only tooling includes additional license families that are not included in the production application bundle:
 

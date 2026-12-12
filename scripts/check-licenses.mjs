@@ -34,7 +34,7 @@ if (unreviewedProduction.length) {
 // generated service worker / FSRS implementation. Version changes require a
 // deliberate notice review rather than silently inheriting old attribution.
 const expected = {
-  'dompurify': ['3.4.17', '(MPL-2.0 OR Apache-2.0)'],
+  'dompurify': ['3.5.1', '(MPL-2.0 OR Apache-2.0)'],
   'fflate': ['0.8.3', 'MIT'],
   'fzstd': ['0.1.1', 'MIT'],
   'idb': ['8.0.4', 'ISC'],
